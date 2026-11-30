@@ -95,6 +95,7 @@ def test_omitted_defaults_are_optional_in_manifest_and_applied_at_runtime():
         "parse_domains": True,
         "run_automation": True,
         "is_structured": False,
+        "return_artifacts": False,
         "keep_raw": False,
         "severity": "medium",
         "custom_remap_json": "{}",
@@ -103,6 +104,97 @@ def test_omitted_defaults_are_optional_in_manifest_and_applied_at_runtime():
         assert getattr(params, name) == expected
         assert schema[name]["default"] == expected
         assert schema[name]["required"] is False
+
+
+@pytest.mark.parametrize(
+    ("file_type", "text"),
+    [
+        ("txt", "Indicators: 192.0.2.42 and 198.51.100.42"),
+        ("html", "<p>Indicators: 192.0.2.42 and 198.51.100.42</p>"),
+    ],
+)
+def test_return_artifacts_caps_results_and_preserves_remapped_cef(
+    client, file_type, text
+):
+    params = ExtractIocParams(
+        text=text,
+        file_type=file_type,
+        return_artifacts=True,
+        max_artifacts=1,
+        custom_remap_json='{"sourceAddress": "custom_ip"}',
+    )
+
+    [artifact] = run_action(params, client)
+    data = artifact.model_dump(by_alias=True)
+    assert data["name"] == "IP Artifact"
+    assert data["cef"]["custom_ip"] in {"192.0.2.42", "198.51.100.42"}
+    assert summary(client) == {
+        "artifacts_found": 2,
+        "artifacts_ingested": 0,
+        "container_id": None,
+    }
+    client.container.create.assert_not_called()
+    client.artifact.create.assert_not_called()
+    client.vault.get_attachment.assert_not_called()
+    assert "action_result.data.*.cef.sourceAddress" in {
+        field["data_path"] for field in ExtractIocOutput._to_json_schema()
+    }
+
+
+def test_return_artifacts_accepts_a_text_with_no_indicators(client):
+    params = ExtractIocParams(
+        text="Nothing to report", file_type="txt", return_artifacts=True
+    )
+
+    assert run_action(params, client) == []
+    assert summary(client)["artifacts_found"] == 0
+    client.container.create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"text": None}, {"vault_id": VAULT_ID}, {"container_id": 77}]
+)
+def test_return_artifacts_requires_text_without_vault_or_container(client, overrides):
+    args = {"text": "192.0.2.42", "file_type": "txt", "return_artifacts": True}
+
+    with pytest.raises(ValueError, match="Returning artifacts requires text"):
+        run_action(ExtractIocParams(**(args | overrides)), client)
+
+    client.container.create.assert_not_called()
+    client.vault.get_attachment.assert_not_called()
+    client.artifact.create.assert_not_called()
+
+
+@pytest.mark.parametrize("overrides", [{}, {"return_artifacts": False}])
+def test_return_artifacts_defaults_to_saving(client, overrides):
+    params = ExtractIocParams(
+        text="192.0.2.42", file_type="txt", label="events", **overrides
+    )
+
+    client.client = SimpleNamespace(headers={"X-CSRFToken": "test"})
+    responses = [{"id": 77}, {"id": 88}]
+    client.post = Mock(
+        side_effect=lambda *args, **kwargs: SimpleNamespace(
+            json=lambda: responses.pop(0)
+        )
+    )
+    client.container = Container(client)
+    client.container.set_executing_asset("1")
+    client.artifact = Artifact(client)
+
+    [result] = run_action(params, client)
+    assert result.model_dump() == {}
+    container_call, artifact_call = client.post.call_args_list
+    assert container_call.args == ("rest/container",)
+    assert container_call.kwargs["json"]["label"] == "events"
+    assert artifact_call.args == ("rest/artifact",)
+    assert artifact_call.kwargs["json"]["container_id"] == 77
+    assert artifact_call.kwargs["json"]["cef"]["sourceAddress"] == "192.0.2.42"
+    assert summary(client) == {
+        "artifacts_found": 1,
+        "artifacts_ingested": 1,
+        "container_id": 77,
+    }
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -192,7 +284,7 @@ def test_email_headers_retain_first_casing_custom_names_and_repeated_values(clie
     client.email_path.write_text(
         "from: a@example.com\nTo: b@example.com\nReceived: first\nreceived: second\nRECEIVED: third\nX-Custom-Header: retained\n\nbody\n"
     )
-    result = run_action(email_params(), client)
+    [result] = run_action(email_params(), client)
     assert result.model_dump(by_alias=True, exclude_none=True) == {
         "from": "a@example.com",
         "To": "b@example.com",
