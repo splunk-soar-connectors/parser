@@ -31,6 +31,7 @@ from . import parser_const, parser_methods
 from .email_processor import process_email
 from .helper import (
     ArtifactSaveResult,
+    InvalidInput,
     apply_remap,
     parse_custom_mapping,
     save_artifacts,
@@ -339,25 +340,36 @@ def parse_file(params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]):
     Registration declares the output schema separately.
     """
     logger.progress("Parsing input for IOCs")
+    try:
+        return _extract_iocs(params, soar)
+    except InvalidInput as error:
+        return ActionResult(
+            status=False, message=error.message, param=params.model_dump()
+        )
+
+
+def _extract_iocs(
+    params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]
+) -> ActionResult:
     if params.container_id is None and params.label is None:
-        raise ValueError("A label must be specified if no container ID is provided")
+        raise InvalidInput("A label must be specified if no container ID is provided")
     if params.container_id is not None and params.container_id <= 0:
-        raise ValueError("Please provide a valid integer value in container_id")
+        raise InvalidInput("Please provide a valid integer value in container_id")
     if params.vault_id and params.text:
-        raise ValueError(
+        raise InvalidInput(
             "Either text can be parsed or a file from the vault can be parsed but both "
             "the 'text' and 'vault_id' parameters cannot be used simultaneously"
         )
     if params.text and params.file_type not in ("txt", "csv", "html"):
-        raise ValueError(
+        raise InvalidInput(
             "When using text input, only csv, html, or txt file_type can be used"
         )
     if not (params.vault_id or params.text):
-        raise ValueError(
+        raise InvalidInput(
             "Either 'text' or 'vault_id' must be submitted, both cannot be blank"
         )
     if params.max_artifacts is not None and params.max_artifacts <= 0:
-        raise ValueError(
+        raise InvalidInput(
             "Please provide a valid non-zero positive integer value in max_artifacts"
         )
     if params.container_id is not None:
@@ -365,7 +377,7 @@ def parse_file(params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]):
             soar.get(f"rest/container/{params.container_id}")
         except HTTPStatusError as error:
             if error.response.status_code == 404:
-                raise ValueError(
+                raise InvalidInput(
                     f"Unable to find container: {params.container_id}"
                 ) from error
             raise
@@ -381,7 +393,7 @@ def parse_file(params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]):
     if params.vault_id:
         executing_container_id = soar.get_executing_container_id()
         if executing_container_id <= 0:
-            raise ValueError(
+            raise InvalidInput(
                 "A valid executing container is required to retrieve a vault file"
             )
         vault_items = soar.vault.get_attachment(
@@ -397,7 +409,7 @@ def parse_file(params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]):
             None,
         )
         if vault_item is None:
-            raise ValueError(
+            raise InvalidInput(
                 f"Could not retrieve file from the vault in container {executing_container_id}"
             )
         file_type = params.file_type or vault_item.name.rsplit(".", 1)[-1]

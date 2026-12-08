@@ -59,7 +59,7 @@ from soar_sdk.logging import getLogger
 from soar_sdk.shims.phantom import app as phantom
 from soar_sdk.shims.phantom.vault import PhantomVault
 
-from .helper import ArtifactSaveResult, save_artifacts
+from .helper import ArtifactSaveResult, InvalidInput, save_artifacts
 from .parser_methods import is_http_url, refang_url
 
 if TYPE_CHECKING:
@@ -555,14 +555,14 @@ def process_email(
 ) -> ProcessedEmail:
     vault_id = params.vault_id
     if not vault_id:
-        raise ValueError("A vault ID is required to process email")
+        raise InvalidInput("A vault ID is required to process email")
     email_text = UnicodeDammit(Path(file_path).read_bytes()).unicode_markup
     if not email_text:
-        raise ValueError("Could not read email file contents from the vault")
+        raise InvalidInput("Could not read email file contents from the vault")
     message = email.message_from_string(email_text)
     message_headers = message.items()
     if not message_headers:
-        raise ValueError(
+        raise InvalidInput(
             "Could not extract header info from email object data. Does not seem to be valid email"
         )
     headers: dict[str, Any] = {}
@@ -600,7 +600,7 @@ def process_email(
             email_text, vault_id, time.time()
         )
         if not status or not results:
-            raise ValueError(error or "Failed to process email")
+            raise InvalidInput(error or "Failed to process email")
         result = results[0]
         container_id = params.container_id
         if container_id is None:

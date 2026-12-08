@@ -14,6 +14,7 @@
 import json
 from copy import deepcopy
 from email.message import EmailMessage
+from importlib.metadata import version
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -485,8 +486,11 @@ def test_headerless_email_fails_before_parsing_or_saving(client, monkeypatch):
     client.email_path.write_text("See https://example.com for details")
     parse_email = Mock()
     monkeypatch.setattr(ParserEmailProcessor, "_int_process_email", parse_email)
-    with pytest.raises(ValueError, match="Could not extract header info"):
-        run_action(email_params(container_id=None, label="events"), client)
+    params = email_params(container_id=None, label="events")
+    result = run_action(params, client)
+    assert not result.get_status()
+    assert result.get_message().startswith("Could not extract header info")
+    assert result.get_param() == params.model_dump()
     parse_email.assert_not_called()
     client.container.create.assert_not_called()
     client.post.assert_not_called()
@@ -525,10 +529,11 @@ def test_vault_lookup_fails_without_a_match_in_executing_container(
         if returns_cross_container_record
         else []
     )
-    with pytest.raises(
-        ValueError, match="Could not retrieve file from the vault in container 77"
-    ):
-        run_action(ExtractIocParams(vault_id=VAULT_ID, label="events"), client)
+    result = run_action(ExtractIocParams(vault_id=VAULT_ID, label="events"), client)
+    assert not result.get_status()
+    assert (
+        result.get_message() == "Could not retrieve file from the vault in container 77"
+    )
     client.vault.get_attachment.assert_called_once_with(
         vault_id=VAULT_ID, container_id=77
     )
@@ -541,12 +546,53 @@ def test_missing_target_container_fails_even_without_iocs(client):
     client.get.side_effect = HTTPStatusError(
         "Missing container", request=request, response=Response(404, request=request)
     )
-    with pytest.raises(ValueError, match="Unable to find container: 99"):
-        run_action(
-            ExtractIocParams(text="No indicators", file_type="txt", container_id=99),
-            client,
-        )
+    params = ExtractIocParams(text="No indicators", file_type="txt", container_id=99)
+    result = run_action(params, client)
+    assert not result.get_status()
+    assert result.get_message() == "Unable to find container: 99"
+    assert result.get_param() == params.model_dump()
     client.get.assert_called_once_with("rest/container/99")
+    client.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        (
+            ExtractIocParams(text="No indicators", file_type="txt"),
+            "A label must be specified if no container ID is provided",
+        ),
+        (
+            ExtractIocParams(
+                text="No indicators", file_type="txt", container_id=77, max_artifacts=0
+            ),
+            "Please provide a valid non-zero positive integer value in max_artifacts",
+        ),
+        (
+            ExtractIocParams(
+                text="No indicators",
+                file_type="txt",
+                container_id=77,
+                custom_remap_json="{",
+            ),
+            "Error: custom_remap_json parameter is not valid json.",
+        ),
+    ],
+)
+def test_registered_action_returns_clean_input_failure(
+    client, monkeypatch, params, message
+):
+    capture_result = Mock()
+    monkeypatch.setattr(app.actions_manager, "add_result", capture_result)
+    assert not app.get_actions()["parse_file"](params, soar=client)
+
+    capture_result.assert_called_once()
+    result = capture_result.call_args.args[0]
+    assert result.get_message().startswith(message)
+    assert result.get_param() == params.model_dump()
+    assert result.get_data() == []
+    assert result.get_summary() == {}
+    client.container.create.assert_not_called()
     client.post.assert_not_called()
 
 
@@ -706,7 +752,7 @@ def test_email_cleans_temporary_files_on_success_and_failures(
         client.vault.add_attachment.side_effect = ValueError("failed")
     elif fail_at == "artifact":
         client.post.side_effect = ReadTimeout("failed")
-    if fail_at in {"parse", "container"}:
+    if fail_at == "container":
         with pytest.raises(ValueError, match="failed"):
             run_action(email_params(container_id=None, label="events"), client)
     else:
@@ -985,25 +1031,24 @@ def test_missing_optional_vault_hash_metadata_does_not_lose_attachment(client):
     assert summary(client)["artifacts_ingested"] == len(client.saved)
 
 
-def test_email_attachment_type_is_detected_before_upload_moves_file(
-    client, monkeypatch
-):
+def test_email_attachment_type_is_detected_before_upload_moves_file(client):
+    assert version("python-magic")
+    pytest.importorskip("magic", reason="The test host must provide native libmagic")
     mail = EmailMessage()
     mail["From"] = "sender@example.org"
     mail.set_content("PDF attached.")
     mail.add_attachment(
-        b"%PDF-1.7\n", maintype="application", subtype="pdf", filename="sample.pdf"
+        b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n",
+        maintype="application",
+        subtype="pdf",
+        filename="sample.pdf",
     )
     client.email_path.write_text(mail.as_string())
-
-    def detect_type(file_path):
-        return ["pdf"] if Path(file_path).is_file() else []
 
     def move_to_vault(*, file_location, **kwargs):
         Path(file_location).rename(client.email_path.parent / "uploaded.pdf")
         return ATTACHMENT_ID
 
-    monkeypatch.setattr("src.email_processor.get_file_contains", detect_type)
     client.vault.add_attachment.side_effect = move_to_vault
 
     run_action(email_params(), client)

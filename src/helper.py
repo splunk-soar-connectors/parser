@@ -21,6 +21,10 @@ from soar_sdk.exceptions import ActionFailure
 from soar_sdk.shims.phantom.consts import consts as ph_consts
 
 
+class InvalidInput(ActionFailure):
+    """An input error that should retain the submitted action parameters."""
+
+
 @dataclass
 class ArtifactSaveResult:
     created: int = 0
@@ -35,12 +39,12 @@ class ArtifactSaveResult:
 def parse_custom_mapping(serialized: str) -> dict[str, Any]:
     try:
         parsed = json.loads(serialized)
-    except Exception as error:
-        raise ActionFailure(
+    except json.JSONDecodeError as error:
+        raise InvalidInput(
             f"Error: custom_remap_json parameter is not valid json. {error}"
         ) from error
     if not isinstance(parsed, dict):
-        raise ActionFailure("Error: custom_remap_json parameter is not a dictionary")
+        raise InvalidInput("Error: custom_remap_json parameter is not a dictionary")
     return parsed
 
 
