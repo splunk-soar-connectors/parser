@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from httpx import HTTPStatusError, ReadTimeout, Request, Response
+from httpx2 import HTTPStatusError, ReadTimeout, Request, Response
 from soar_sdk.apis.container import Container
 from soar_sdk.exceptions import SoarAPIError
 
@@ -221,6 +221,9 @@ def test_email_limit_is_shared_by_attachments_and_iocs(client, limit):
 def test_email_attachment_without_iocs_is_saved_and_counted(client):
     write_email(client, attachments=1, headers=False, body="No indicators here")
     run_action(email_params(), client)
+    upload_metadata = client.vault.add_attachment.call_args.kwargs["metadata"]
+    assert upload_metadata["action"] == "extract ioc"
+    assert "action_name" not in upload_metadata
     assert len(client.saved) == 1
     assert client.saved[0]["name"] == "Vault Artifact"
     assert summary(client) == {
@@ -246,6 +249,55 @@ def test_email_headers_retain_first_casing_custom_names_and_repeated_values(clie
     assert "action_result.data.*.Received" in {
         field["data_path"] for field in ExtractIocOutput._to_json_schema()
     }
+
+
+def test_email_artifact_preserves_explicit_decoded_address_headers(client):
+    client.email_path.write_text(
+        "From: sender@example.org\n"
+        "To: receiver@example.org\n"
+        "Cc: copy@example.org\n"
+        "decodedFrom: original from\n"
+        "decodedTo: original to\n"
+        "decodedCC: original cc\n"
+        "\nMessage body.\n"
+    )
+
+    run_action(email_params(), client)
+
+    (cef,) = (item["cef"] for item in client.saved if item["name"] == "Email Artifact")
+    assert cef["fromEmail"] == "sender@example.org"
+    assert cef["toEmail"] == "receiver@example.org"
+    assert cef["emailHeaders"]["decodedFrom"] == "original from"
+    assert cef["emailHeaders"]["decodedTo"] == "original to"
+    assert cef["emailHeaders"]["decodedCC"] == "original cc"
+
+
+def test_empty_email_body_preserves_legacy_artifact_identifier(client, monkeypatch):
+    monkeypatch.setattr("src.email_processor._is_fips_enabled", lambda: False)
+    client.email_path.write_text(
+        "From: sender@example.org\nTo: receiver@example.org\nSubject: Empty message\n\n"
+    )
+
+    run_action(email_params(), client)
+
+    (artifact,) = client.saved
+    assert artifact["cef"]["bodyText"] == ""
+    # Recorded from Parser 2.10.9 for this fixture in container 77.
+    legacy_id = "43df6422112fe8241b31f5138b435a70"  # pragma: allowlist secret
+    assert artifact["source_data_identifier"] == legacy_id
+
+
+def test_email_header_fallback_only_decodes_bounded_encoded_words(client):
+    client.email_path.write_text(
+        "From: sender@example.org\n"
+        "Subject: =?unknown?q?valid_word?= =?unknown?q?" + "a" * 76 + "?=\n"
+        "\nMessage body.\n"
+    )
+
+    run_action(email_params(), client)
+
+    (cef,) = (item["cef"] for item in client.saved if item["name"] == "Email Artifact")
+    assert cef["emailHeaders"]["decodedSubject"] == "valid word"
 
 
 def test_email_container_retains_legacy_sdi_and_saves_artifacts_separately(client):
@@ -557,6 +609,54 @@ def test_email_retains_normalized_ipv4_hosts_and_complete_paths(client):
         for item in client.saved
         if "requestURL" in item["cef"]
     } == {"https://192.0.2.1/path|detail", "https://example.org/a{b}"}
+
+
+@pytest.mark.parametrize(
+    ("subtype", "body"),
+    [
+        (
+            "plain",
+            "See https://example.org/team/o'reilly and 'https://example.net/doc'.",
+        ),
+        (
+            "html",
+            """<a href='https://example.org/team/o&#39;reilly'>Team</a> 'https://example.net/doc'""",
+        ),
+    ],
+)
+def test_email_retains_apostrophes_in_urls_without_including_outer_quotes(
+    client, subtype, body
+):
+    mail = EmailMessage()
+    mail["From"] = "sender@example.org"
+    mail.set_content(body, subtype=subtype)
+    client.email_path.write_text(mail.as_string())
+
+    run_action(email_params(), client)
+
+    assert {
+        item["cef"]["requestURL"]
+        for item in client.saved
+        if "requestURL" in item["cef"]
+    } == {"https://example.org/team/o'reilly", "https://example.net/doc"}
+
+
+def test_email_address_extraction_retains_legacy_length_limits(client):
+    write_email(
+        client,
+        body=(
+            'valid@example.org "valid local part"@quoted.example.org\n'
+            f'{"a" * 65}@too-long.example.net "{"b" * 65}"@quoted-too-long.example.net'
+        ),
+    )
+
+    run_action(email_params(), client)
+
+    assert {
+        item["cef"]["destinationDnsDomain"]
+        for item in client.saved
+        if "destinationDnsDomain" in item["cef"]
+    } == {"example.org", "quoted.example.org"}
 
 
 def test_pdf_reports_progress_until_parsing_ends(monkeypatch):
@@ -883,3 +983,30 @@ def test_missing_optional_vault_hash_metadata_does_not_lose_attachment(client):
         artifact["cef"].get("vaultId") == ATTACHMENT_ID for artifact in client.saved
     )
     assert summary(client)["artifacts_ingested"] == len(client.saved)
+
+
+def test_email_attachment_type_is_detected_before_upload_moves_file(
+    client, monkeypatch
+):
+    mail = EmailMessage()
+    mail["From"] = "sender@example.org"
+    mail.set_content("PDF attached.")
+    mail.add_attachment(
+        b"%PDF-1.7\n", maintype="application", subtype="pdf", filename="sample.pdf"
+    )
+    client.email_path.write_text(mail.as_string())
+
+    def detect_type(file_path):
+        return ["pdf"] if Path(file_path).is_file() else []
+
+    def move_to_vault(*, file_location, **kwargs):
+        Path(file_location).rename(client.email_path.parent / "uploaded.pdf")
+        return ATTACHMENT_ID
+
+    monkeypatch.setattr("src.email_processor.get_file_contains", detect_type)
+    client.vault.add_attachment.side_effect = move_to_vault
+
+    run_action(email_params(), client)
+
+    (artifact,) = (item for item in client.saved if item["name"] == "Vault Artifact")
+    assert artifact["cef_types"] == {"vaultId": ["pdf"], "cs6": ["pdf"]}

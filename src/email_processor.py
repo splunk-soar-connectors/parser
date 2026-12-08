@@ -18,8 +18,10 @@ import mimetypes
 import re
 import time
 import unicodedata
+from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
+from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from email.message import Message
 from html import unescape
@@ -30,22 +32,27 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
 from bs4 import BeautifulSoup, UnicodeDammit
-from httpx import HTTPError, HTTPStatusError
+from httpx2 import HTTPError, HTTPStatusError
+from requests.structures import CaseInsensitiveDict
 from soar_sdk.abstract import SOARClient
 from soar_sdk.exceptions import ActionFailure, SoarAPIError
 from soar_sdk.extras.email import EmailProcessor, ProcessEmailContext
 from soar_sdk.extras.email.processor import (
+    HASH_REGEX,
     PROC_EMAIL_CONTENT_TYPE_MESSAGE,
     PROC_EMAIL_JSON_BODIES,
+    PROC_EMAIL_JSON_DOMAINS,
     PROC_EMAIL_JSON_EMAIL_HEADERS,
     PROC_EMAIL_JSON_FILES,
+    PROC_EMAIL_JSON_HASHES,
+    PROC_EMAIL_JSON_IPS,
+    PROC_EMAIL_JSON_SUBJECT,
+    PROC_EMAIL_JSON_URLS,
 )
 from soar_sdk.extras.email.utils import (
     FILE_EXTENSIONS,
     clean_url,
-    decode_uni_string,
     get_file_contains,
-    get_string,
     is_ip,
 )
 from soar_sdk.logging import getLogger
@@ -59,7 +66,16 @@ if TYPE_CHECKING:
     from .app import ExtractIocParams
 
 logger = getLogger()
-EMAIL_URI_REGEX = re.compile(r"(?i:h(?:tt|xx)ps?://)[^\s<>\"']+")
+EMAIL_URI_REGEX = re.compile(r"(?i:h(?:tt|xx)ps?://)[^\s<>\"]+")
+# Preserve the legacy bounds for addresses and RFC 2047 encoded words.
+EMAIL_ADDRESS_PATTERNS = (
+    re.compile(r"\b[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,63}\b", re.I),
+    re.compile(r'"[^"\r\n]{0,64}"@[A-Z0-9.-]{1,255}\.[A-Z]{2,63}\b', re.I),
+)
+ENCODED_WORD_PATTERN = re.compile(
+    r"=\?(?=[!-~]{1,71}\?=)[^? \x00-\x1f\x7f]+\?[BQ]\?[\x21-\x3e\x40-\x7e]+\?=",
+    re.I,
+)
 MAX_EMAIL_ATTACHMENTS = 100
 MAX_VAULT_FILE_BYTES = 30 * 1024 * 1024
 
@@ -78,6 +94,54 @@ def _sanitize_filename(value: str) -> str:
     )
     name = name.replace("/", "_").replace("\\", "_")
     return name.encode()[:255].decode("utf-8", "ignore")
+
+
+def _decode_header_value(value: str, fallback: str) -> str:
+    try:
+        return str(make_header(decode_header(value)))
+    except (HeaderParseError, LookupError, ValueError):
+        pass
+
+    decoded_words = []
+    for word in ENCODED_WORD_PATTERN.findall(value):
+        try:
+            data, charset = decode_header(word)[0]
+        except (HeaderParseError, ValueError):
+            return fallback
+        if isinstance(data, bytes) and charset:
+            with suppress(LookupError, UnicodeError):
+                data = data.decode(charset)
+        decoded = UnicodeDammit(data).unicode_markup
+        if not decoded:
+            return fallback
+        decoded_words.append(decoded)
+    return "".join(decoded_words) or fallback
+
+
+def _get_string(value: str, charset: str | None) -> str:
+    if not value or not charset:
+        return value
+    try:
+        return value.encode(charset).decode(charset)
+    except (LookupError, UnicodeError):
+        return _decode_header_value(value, value)
+
+
+def _read_body(file_path: str) -> str | None:
+    path = Path(file_path)
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return UnicodeDammit(path.read_bytes()).unicode_markup
+
+
+def _find_email_urls(text: str) -> Iterator[str]:
+    for match in EMAIL_URI_REGEX.finditer(text):
+        url = clean_url(match.group())
+        if match.start() and text[match.start() - 1] == "'":
+            # Remove a surrounding quote without dropping apostrophes in the URL.
+            url = url.removesuffix("'")
+        yield url
 
 
 def _is_fips_enabled() -> bool:
@@ -189,8 +253,12 @@ class ProcessedEmail:
 
 class ParserEmailProcessor(EmailProcessor):
     def _get_container_name(self, parsed_mail: dict[str, Any], email_id: str) -> str:
-        return _strip_format_controls(
-            super()._get_container_name(parsed_mail, email_id)
+        fallback = f"Email ID: {email_id}"
+        subject = parsed_mail.get(PROC_EMAIL_JSON_SUBJECT)
+        return (
+            _strip_format_controls(_decode_header_value(subject, fallback))
+            if subject
+            else fallback
         )
 
     def _parse_email_headers(
@@ -200,7 +268,19 @@ class ParserEmailProcessor(EmailProcessor):
         charset: str | None = None,
         add_email_id: str | None = None,
     ) -> int:
-        headers = self._get_email_headers_from_part(part, charset)
+        charset = charset or part.get_content_charset() or "utf-8"
+        headers = CaseInsensitiveDict()
+        received = []
+        for name, value in part.items():
+            header_value = _get_string(value, charset)
+            headers[name] = header_value
+            if name.lower() == "received":
+                received.append(header_value)
+        if received:
+            headers["Received"] = received
+        if subject := headers.get("Subject"):
+            headers["decodedSubject"] = _decode_header_value(subject, subject)
+
         cef = {
             field: value
             for header, field in (("From", "fromEmail"), ("To", "toEmail"))
@@ -209,9 +289,6 @@ class ParserEmailProcessor(EmailProcessor):
         if not cef and not headers.get("Message-ID"):
             return 0
 
-        for name in ("decodedTo", "decodedFrom", "decodedCC"):
-            if name not in part:
-                headers.pop(name, None)
         cef["emailHeaders"] = dict(headers)
         cef_types = {"fromEmail": ["email"], "toEmail": ["email"]}
         if add_email_id:
@@ -232,14 +309,10 @@ class ParserEmailProcessor(EmailProcessor):
         artifacts = parsed_mail[PROC_EMAIL_JSON_EMAIL_HEADERS]
         if not artifacts:
             return
-        try:
-            with open(file_path) as body_file:
-                text = body_file.read()
-        except UnicodeDecodeError:
-            text = UnicodeDammit(Path(file_path).read_bytes()).unicode_markup
+        text = _read_body(file_path)
         if text is None:
             return
-        body = get_string(text.replace("\x00", ""), charset)
+        body = _get_string(text.replace("\x00", ""), charset)
         cef = artifacts[-1]["cef"]
         if "text/plain" in content_type:
             cef["bodyText"] = body
@@ -260,7 +333,49 @@ class ParserEmailProcessor(EmailProcessor):
             self._add_body_to_header(
                 parsed_mail, body["file_path"], body["charset"], "text/plain"
             )
-        return super()._handle_body(body, parsed_mail, index, email_id)
+        file_data = _read_body(body["file_path"])
+        if not file_data:
+            return phantom.APP_ERROR
+
+        self._parse_email_headers_as_inline(
+            file_data, parsed_mail, body.get("charset"), email_id
+        )
+        domains = parsed_mail[PROC_EMAIL_JSON_DOMAINS]
+        if self._config["extract_domains"]:
+            for pattern in EMAIL_ADDRESS_PATTERNS:
+                for address in pattern.findall(file_data):
+                    domain = address.rsplit("@", 1)[-1]
+                    if not is_ip(domain):
+                        domains.add(domain)
+
+        self._extract_urls_domains(
+            file_data, parsed_mail[PROC_EMAIL_JSON_URLS], domains
+        )
+        if self._config["extract_ips"]:
+            self._get_ips(file_data, parsed_mail[PROC_EMAIL_JSON_IPS])
+        if self._config["extract_hashes"]:
+            parsed_mail[PROC_EMAIL_JSON_HASHES].update(
+                re.findall(HASH_REGEX, file_data)
+            )
+        return phantom.APP_SUCCESS
+
+    def _handle_mail_object(
+        self,
+        mail: Message,
+        email_id: str,
+        rfc822_email: str,
+        tmp_dir: str,
+        start_time_epoch: float,
+    ) -> int:
+        status = super()._handle_mail_object(
+            mail, email_id, rfc822_email, tmp_dir, start_time_epoch
+        )
+        if not mail.is_multipart() and not self._parsed_mail[PROC_EMAIL_JSON_BODIES]:
+            headers = self._parsed_mail[PROC_EMAIL_JSON_EMAIL_HEADERS]
+            if headers:
+                # The SDK skips staging an empty body. Legacy includes it in the CEF.
+                headers[-1]["cef"]["bodyText"] = ""
+        return status
 
     def _handle_part(
         self,
@@ -282,10 +397,7 @@ class ParserEmailProcessor(EmailProcessor):
             )
             file_name = f"{content_id or f'part_{part_index}'}{extension}"
         else:
-            try:
-                file_name = str(make_header(decode_header(file_name)))
-            except (UnicodeError, LookupError, ValueError):
-                file_name = decode_uni_string(file_name, file_name)
+            file_name = _decode_header_value(file_name, file_name)
         file_name = _sanitize_filename(file_name) or f"part_{part_index}"
         prefix = f"{part_index}_"
         staged_name = file_name.translate(str.maketrans("", "", "<> "))
@@ -371,10 +483,8 @@ class ParserEmailProcessor(EmailProcessor):
                 and directive.lower() == "refresh"
                 and isinstance(content, str)
             ):
-                uris.extend(EMAIL_URI_REGEX.findall(content))
-        uris.extend(
-            clean_url(uri) for uri in EMAIL_URI_REGEX.findall(unescape(file_data))
-        )
+                uris.extend(_find_email_urls(content))
+        uris.extend(_find_email_urls(unescape(file_data)))
 
         for candidate in uris:
             try:
@@ -399,11 +509,14 @@ class ParserEmailProcessor(EmailProcessor):
     ) -> dict[str, Any]:
         file_path = attachment["file_path"]
         file_name = attachment.get("file_name") or Path(file_path).name
+        contains = get_file_contains(file_path) or FILE_EXTENSIONS.get(
+            Path(file_path).suffix
+        )
         vault_id = self.context.soar.vault.add_attachment(
             container_id=container_id,
             file_location=file_path,
             file_name=file_name,
-            metadata={"action_name": self.context.action_name or "extract ioc"},
+            metadata={"action": self.context.action_name or "extract ioc"},
         )
         if not vault_id:
             raise ValueError("Attachment creation did not return a vault ID")
@@ -428,9 +541,6 @@ class ParserEmailProcessor(EmailProcessor):
                 if metadata.get(key):
                     cef[name] = metadata[key]
         artifact = {"name": "Vault Artifact", "cef": cef}
-        contains = get_file_contains(file_path) or FILE_EXTENSIONS.get(
-            Path(file_path).suffix
-        )
         if contains:
             artifact["cef_types"] = {"vaultId": contains, "cs6": contains}
         return artifact

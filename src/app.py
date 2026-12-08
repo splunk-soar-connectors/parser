@@ -13,7 +13,7 @@
 # limitations under the License.
 from typing import Any
 
-from httpx import HTTPStatusError
+from httpx2 import HTTPStatusError
 
 from soar_sdk.abstract import SOARClient
 from soar_sdk.action_results import (

@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from httpx import HTTPError
+from httpx2 import HTTPError
 from soar_sdk.abstract import SOARClient
 from soar_sdk.exceptions import ActionFailure
 from soar_sdk.shims.phantom.consts import consts as ph_consts
