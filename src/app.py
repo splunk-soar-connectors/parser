@@ -13,12 +13,29 @@
 # limitations under the License.
 from typing import Any
 
+from httpx2 import HTTPStatusError
+
 from soar_sdk.abstract import SOARClient
+from soar_sdk.action_results import (
+    ActionOutput,
+    ActionResult,
+    OutputField,
+    PermissiveActionOutput,
+)
 from soar_sdk.app import App
-from soar_sdk.params import Param, Params
-from soar_sdk.action_results import ActionOutput, OutputField, PermissiveActionOutput
 from soar_sdk.asset import BaseAsset
 from soar_sdk.logging import getLogger
+from soar_sdk.params import Param, Params
+
+from . import parser_const, parser_methods
+from .email_processor import process_email
+from .helper import (
+    ArtifactSaveResult,
+    InvalidInput,
+    apply_remap,
+    parse_custom_mapping,
+    save_artifacts,
+)
 
 logger = getLogger()
 
@@ -101,6 +118,7 @@ class ExtractIocParams(Params):
     keep_raw: bool = Param(
         description="Save raw text to artifact", default=False, required=False
     )
+
     return_artifacts: bool = Param(
         description="Return artifacts from text as action data without saving them",
         default=False,
@@ -301,76 +319,123 @@ class ExtractIocSummary(ActionOutput):
     container_id: int | None = OutputField(
         column_name="Container ID", example_values=[1776]
     )
+    artifacts_created: int = OutputField(example_values=[1])
+    attachments_uploaded: int | None = OutputField(example_values=[1])
 
 
-@app.action(
-    name="extract ioc",
-    description="Create IOC artifacts from a file in the vault or raw text",
-    action_type="generic",
-    read_only=False,
-    render_as="table",
-    summary_type=ExtractIocSummary,
-    verbose="Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is required for saving artifacts. To return artifacts without saving, set <b>return_artifacts</b> and supply text without a Vault ID or Container ID. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>",
-)
-def parse_file(
-    params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]
-) -> list[ExtractIocOutput]:
-    from . import parser_const, parser_methods  # noqa: PLC0415
-    from .helper import (  # noqa: PLC0415
-        ParseResult,
-        ParserContext,
-        apply_remap,
-        parse_custom_mapping,
-        save_artifacts,
+def _extraction_result(
+    params: ExtractIocParams,
+    container_id: int,
+    artifacts_found: int,
+    saved: ArtifactSaveResult,
+    *,
+    headers: dict[str, Any] | None = None,
+    attachments_uploaded: int | None = None,
+) -> ActionResult:
+    summary = ExtractIocSummary(
+        artifacts_found=artifacts_found,
+        artifacts_ingested=saved.ingested,
+        container_id=container_id,
+        artifacts_created=saved.created,
+        attachments_uploaded=attachments_uploaded,
     )
-
-    logger.progress("Parsing input for IOCs")
-    if params.return_artifacts and (
-        not params.text or params.vault_id or params.container_id is not None
-    ):
-        raise ValueError(
-            "Returning artifacts requires text without a Vault ID or container ID"
+    message = f"Container id: {container_id}, Artifacts found: {artifacts_found}"
+    if saved.errors:
+        message += f", Artifacts ingested: {saved.ingested}. " + " | ".join(
+            saved.errors
         )
-    if (
-        not params.return_artifacts
-        and params.container_id is None
-        and params.label is None
-    ):
-        raise ValueError("A label must be specified if no container ID is provided")
+    result = ActionResult(
+        status=not saved.errors, message=message, param=params.model_dump()
+    )
+    result.set_summary(summary.model_dump(exclude_none=True))
+    if headers is not None:
+        result.add_data(ExtractIocOutput(**headers).model_dump(by_alias=True))
+    return result
+
+
+def parse_file(params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]):
+    """Return an ActionResult so partial failures retain their summary and data.
+
+    Registration declares the output schema separately.
+    """
+    logger.progress("Parsing input for IOCs")
+    try:
+        return _extract_iocs(params, soar)
+    except InvalidInput as error:
+        return ActionResult(
+            status=False, message=error.message, param=params.model_dump()
+        )
+
+
+def _extract_iocs(
+    params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]
+) -> ActionResult:
+    if params.return_artifacts:
+        if not params.text or params.vault_id or params.container_id is not None:
+            raise InvalidInput(
+                "Returning artifacts requires text without a Vault ID or container ID"
+            )
+    elif params.container_id is None and params.label is None:
+        raise InvalidInput("A label must be specified if no container ID is provided")
     if params.container_id is not None and params.container_id <= 0:
-        raise ValueError("Please provide a valid integer value in container_id")
+        raise InvalidInput("Please provide a valid integer value in container_id")
     if params.vault_id and params.text:
-        raise ValueError(
+        raise InvalidInput(
             "Either text can be parsed or a file from the vault can be parsed but both "
             "the 'text' and 'vault_id' parameters cannot be used simultaneously"
         )
     if params.text and params.file_type not in ("txt", "csv", "html"):
-        raise ValueError(
+        raise InvalidInput(
             "When using text input, only csv, html, or txt file_type can be used"
         )
     if not (params.vault_id or params.text):
-        raise ValueError(
+        raise InvalidInput(
             "Either 'text' or 'vault_id' must be submitted, both cannot be blank"
         )
     if params.max_artifacts is not None and params.max_artifacts <= 0:
-        raise ValueError(
+        raise InvalidInput(
             "Please provide a valid non-zero positive integer value in max_artifacts"
         )
+    if params.container_id is not None:
+        try:
+            soar.get(f"rest/container/{params.container_id}")
+        except HTTPStatusError as error:
+            if error.response.status_code == 404:
+                raise InvalidInput(
+                    f"Unable to find container: {params.container_id}"
+                ) from error
+            raise
 
     custom_mapping = parse_custom_mapping(params.custom_remap_json or "{}")
     remap_mode = (params.remap_cef_fields or "").lower()
     severity = (params.severity or "medium").lower()
-    tags = [
-        tag.replace(" ", "")
-        for tag in (params.artifact_tags or "").split(",")
-        if tag.replace(" ", "")
-    ]
+    trimmed_tags = (
+        tag.strip().replace(" ", "") for tag in (params.artifact_tags or "").split(",")
+    )
+    tags = [tag for tag in trimmed_tags if tag]
     file_info: dict[str, Any] = {}
     if params.vault_id:
-        vault_items = soar.vault.get_attachment(vault_id=params.vault_id)
-        if not vault_items:
-            raise ValueError("Could not retrieve file from the vault")
-        vault_item = vault_items[0]
+        executing_container_id = soar.get_executing_container_id()
+        if executing_container_id <= 0:
+            raise InvalidInput(
+                "A valid executing container is required to retrieve a vault file"
+            )
+        vault_items = soar.vault.get_attachment(
+            vault_id=params.vault_id, container_id=executing_container_id
+        )
+        vault_item = next(
+            (
+                item
+                for item in vault_items
+                if item.container_id == executing_container_id
+                and item.vault_id.casefold() == params.vault_id.casefold()
+            ),
+            None,
+        )
+        if vault_item is None:
+            raise InvalidInput(
+                f"Could not retrieve file from the vault in container {executing_container_id}"
+            )
         file_type = params.file_type or vault_item.name.rsplit(".", 1)[-1]
         file_info = {
             "id": params.vault_id,
@@ -380,42 +445,38 @@ def parse_file(
         }
 
     if params.vault_id and params.file_type == "email":
-        from .email_processor import process_email  # noqa: PLC0415
-
         processed = process_email(
             soar, params, file_info["path"], app.app_meta_info["appid"], tags
         )
-        soar.set_summary(
-            ExtractIocSummary(
-                artifacts_found=processed.artifacts_found,
-                artifacts_ingested=processed.artifacts_ingested,
-                container_id=processed.container_id,
-            )
+        return _extraction_result(
+            params,
+            processed.container_id,
+            processed.artifacts_found,
+            processed.saved,
+            headers=processed.headers,
+            attachments_uploaded=processed.attachments_uploaded,
         )
-        soar.set_message(
-            f"Container id: {processed.container_id}, Artifacts found: {processed.artifacts_found}"
-        )
-        return [ExtractIocOutput(**processed.headers)]
 
-    context = ParserContext()
-    result = ParseResult()
     if params.vault_id:
         if params.is_structured:
-            status, parsed = parser_methods.parse_structured_file(result, file_info)
+            artifacts = parser_methods.parse_structured_file(file_info)
         else:
-            status, parsed = parser_methods.parse_file(
-                context, result, file_info, params.parse_domains, params.keep_raw
+            artifacts = parser_methods.parse_file(
+                file_info,
+                params.parse_domains,
+                params.keep_raw,
+                report_progress=logger.progress,
             )
     else:
         normalized_text = (params.text or "").replace(",", ", ")
-        status, parsed = parser_methods.parse_text(
-            context, result, params.file_type, normalized_text, params.parse_domains
+        artifacts = parser_methods.parse_text(
+            params.file_type,
+            normalized_text,
+            params.parse_domains,
+            report_progress=logger.progress,
         )
         file_info["name"] = "Parser Text"
-    if not status or parsed is None:
-        raise ValueError(result.message or "Failed to parse input")
 
-    artifacts = parsed["artifacts"]
     if "before" in remap_mode:
         apply_remap(artifacts, parser_const.CEF2CIM_MAPPING)
         apply_remap(artifacts, custom_mapping)
@@ -426,22 +487,27 @@ def parse_file(
         apply_remap(artifacts, custom_mapping)
 
     artifacts_found = len(artifacts)
-    artifacts = artifacts[: params.max_artifacts]
+    selected_artifacts = (
+        artifacts[: params.max_artifacts] if params.max_artifacts else artifacts
+    )
     if params.return_artifacts:
-        soar.set_summary(
-            ExtractIocSummary(artifacts_found=artifacts_found, artifacts_ingested=0)
+        result = ActionResult(
+            status=True,
+            message=f"Artifacts found: {artifacts_found}",
+            param=params.model_dump(),
         )
-        soar.set_message(f"Artifacts found: {artifacts_found}")
-        return [ExtractIocOutput(**artifact) for artifact in artifacts]
+        summary = ExtractIocSummary(
+            artifacts_found=artifacts_found,
+            artifacts_ingested=0,
+            artifacts_created=0,
+            container_id=None,
+            attachments_uploaded=None,
+        )
+        result.set_summary(summary.model_dump(exclude_none=True))
+        for artifact in selected_artifacts:
+            result.add_data(ExtractIocOutput(**artifact).model_dump(by_alias=True))
+        return result
 
-    for artifact in artifacts:
-        artifact.update(
-            {
-                "severity": severity,
-                "tags": tags,
-                "run_automation": params.run_automation,
-            }
-        )
     if params.container_id is None:
         container_id = soar.container.create(
             {
@@ -452,18 +518,38 @@ def parse_file(
         )
     else:
         container_id = params.container_id
-    artifacts_ingested = save_artifacts(soar, artifacts, container_id)
-    soar.set_summary(
-        ExtractIocSummary(
-            artifacts_found=artifacts_found,
-            artifacts_ingested=artifacts_ingested,
-            container_id=container_id,
+    # Preserve legacy field order for SOAR's artifact deduplication hash.
+    for artifact in selected_artifacts:
+        artifact.update(
+            {
+                "container_id": container_id,
+                "severity": severity,
+                "tags": tags,
+                "run_automation": params.run_automation,
+            }
         )
+    saved = save_artifacts(soar, selected_artifacts, container_id)
+    return _extraction_result(params, container_id, artifacts_found, saved)
+
+
+def register_actions(app: App) -> App:
+    """Register the Parser actions on the supplied app."""
+    app.register_action(
+        action=parse_file,
+        name="extract ioc",
+        description="Create IOC artifacts from a file in the vault or raw text",
+        action_type="generic",
+        read_only=False,
+        params_class=ExtractIocParams,
+        output_class=ExtractIocOutput,
+        render_as="table",
+        summary_type=ExtractIocSummary,
+        verbose="Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is required when saving artifacts. To return artifacts without saving, enable <b>return_artifacts</b> and supply text without a Vault ID or Container ID. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>",
     )
-    soar.set_message(
-        f"Container id: {container_id}, Artifacts found: {artifacts_found}"
-    )
-    return [ExtractIocOutput()]
+    return app
+
+
+register_actions(app)
 
 
 if __name__ == "__main__":

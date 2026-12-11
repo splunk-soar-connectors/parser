@@ -12,54 +12,39 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import json
+from dataclasses import dataclass, field
 from typing import Any
 
+from httpx2 import HTTPError
 from soar_sdk.abstract import SOARClient
 from soar_sdk.exceptions import ActionFailure
-from soar_sdk.logging import getLogger
-
-logger = getLogger()
+from soar_sdk.shims.phantom.consts import consts as ph_consts
 
 
-class ParseResult:
-    def __init__(self) -> None:
-        self.status = True
-        self.message = ""
-
-    def set_status(self, status: bool, message: str = "") -> bool:
-        self.status = status
-        self.message = message
-        return status
+class InvalidInput(ActionFailure):
+    """An input error that should retain the submitted action parameters."""
 
 
-class ParserContext:
-    def __init__(self) -> None:
-        self._done = False
+@dataclass
+class ArtifactSaveResult:
+    created: int = 0
+    existing: int = 0
+    errors: list[str] = field(default_factory=list)
 
-    def save_progress(self, message: str) -> None:
-        logger.progress(message)
-
-    def debug_print(self, *values: Any) -> None:
-        logger.debug(" ".join(map(str, values)))
-
-    def _dump_error_log(self, error: Exception) -> None:
-        logger.error(str(error))
-
-    def _get_error_message_from_exception(self, error: Exception) -> str:
-        if len(error.args) > 1:
-            return f"Error Code: {error.args[0]}. Error Message: {error.args[1]}"
-        return f"Error Message: {error.args[0] if error.args else error}"
+    @property
+    def ingested(self) -> int:
+        return self.created + self.existing
 
 
 def parse_custom_mapping(serialized: str) -> dict[str, Any]:
     try:
         parsed = json.loads(serialized)
-    except Exception as error:
-        raise ActionFailure(
+    except json.JSONDecodeError as error:
+        raise InvalidInput(
             f"Error: custom_remap_json parameter is not valid json. {error}"
         ) from error
     if not isinstance(parsed, dict):
-        raise ActionFailure("Error: custom_remap_json parameter is not a dictionary")
+        raise InvalidInput("Error: custom_remap_json parameter is not a dictionary")
     return parsed
 
 
@@ -77,11 +62,48 @@ def apply_remap(
 
 def save_artifacts(
     soar: SOARClient, artifacts: list[dict[str, Any]], container_id: int
-) -> int:
-    saved = 0
+) -> ArtifactSaveResult:
+    saved = ArtifactSaveResult()
+    if not artifacts:
+        return saved
+
+    # Match legacy BaseConnector defaults so SOAR can deduplicate prior writes.
+    defaults = {
+        "label": ph_consts.APP_DEFAULT_ARTIFACT_LABEL,
+        "type": ph_consts.APP_DEFAULT_ARTIFACT_TYPE,
+        "description": "Artifact added by Parser",
+        "run_automation": False,
+    }
     for artifact in artifacts:
         artifact["container_id"] = container_id
-        if not soar.artifact.create(artifact):
-            raise ActionFailure("Artifact creation did not return an artifact ID")
-        saved += 1
+        artifact.update(
+            {key: value for key, value in defaults.items() if not artifact.get(key)}
+        )
+
+    # SOAR's bulk endpoint queues automation once per container after all writes.
+    try:
+        results = soar.post("rest/artifact", json=artifacts).json()
+    except (HTTPError, ActionFailure, TypeError, ValueError) as error:
+        saved.errors.append(f"Artifact batch outcome could not be confirmed: {error}")
+        return saved
+    if not isinstance(results, list):
+        detail = results.get("message") if isinstance(results, dict) else None
+        saved.errors.append(
+            f"Artifact batch outcome could not be confirmed: {detail or 'unexpected response'}"
+        )
+        return saved
+    if len(results) != len(artifacts):
+        saved.errors.append(
+            f"SOAR returned {len(results)} results for {len(artifacts)} artifacts"
+        )
+    for index, item in enumerate(results[: len(artifacts)], start=1):
+        if isinstance(item, dict) and item.get("existing_artifact_id"):
+            saved.existing += 1
+        elif isinstance(item, dict) and item.get("id"):
+            saved.created += 1
+        else:
+            detail = item.get("message") if isinstance(item, dict) else None
+            saved.errors.append(
+                f"Artifact {index}: {detail or 'SOAR returned no artifact ID'}"
+            )
     return saved

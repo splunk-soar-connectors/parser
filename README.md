@@ -1,7 +1,7 @@
 # Parser
 
 Publisher: Splunk <br>
-Connector Version: 2.10.9 <br>
+Connector Version: 2.10.12 <br>
 Product Vendor: Splunk <br>
 Product Name: Parser <br>
 Minimum Product Version: 7.0.0
@@ -50,7 +50,7 @@ Create IOC artifacts from a file in the vault or raw text
 Type: **generic** <br>
 Read only: **False**
 
-Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is required for saving artifacts. To return artifacts without saving, set <b>return_artifacts</b> and supply text without a Vault ID or Container ID. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>
+Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is required when saving artifacts. To return artifacts without saving, enable <b>return_artifacts</b> and supply text without a Vault ID or Container ID. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>
 
 #### Action Parameters
 
@@ -301,6 +301,8 @@ action_result.data.\*.X-MS-Exchange-Organization-Network-Message-Id | string | |
 action_result.summary.artifacts_found | numeric | | 13 |
 action_result.summary.artifacts_ingested | numeric | | 1 |
 action_result.summary.container_id | numeric | | 1776 |
+action_result.summary.artifacts_created | numeric | | 1 |
+action_result.summary.attachments_uploaded | numeric | | 1 |
 summary.total_objects | numeric | | 1 |
 summary.total_objects_successful | numeric | | 1 |
 

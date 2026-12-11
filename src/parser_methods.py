@@ -16,16 +16,16 @@ import csv
 import re
 import struct
 import threading
-import time
 import unicodedata
 import zipfile
+from collections.abc import Callable
 from html import unescape
 from io import StringIO
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from ipaddress import ip_address
+from typing import Any, NotRequired, TypedDict, cast
 from urllib.parse import urlparse
 
 import docx
-from soar_sdk.shims.phantom import app as phantom
 from soar_sdk.shims.phantom import utils as ph_utils
 from bs4 import BeautifulSoup
 from bs4.dammit import UnicodeDammit
@@ -40,18 +40,7 @@ from pdfminer.pdfparser import PDFParser
 from pdfminer.pdftypes import PDFObjectNotFound, PDFObjRef, PDFStream
 from pdfminer.psparser import PSKeyword, PSLiteral
 from pdfminer.utils import isnumber
-
-
-if TYPE_CHECKING:
-    pass
-
-_container_common = {
-    "run_automation": False
-}  # Don't run any playbooks, when this artifact is added
-
-
-def _is_fail(status: bool) -> bool:
-    return not status
+from soar_sdk.exceptions import ActionFailure
 
 
 # WHATWG URL code points include non-ASCII scalar values. Keep the existing
@@ -92,10 +81,14 @@ DOMAIN_REGEX = (
 )
 
 ESCAPE = set(map(ord, '&<>"'))
+HOST_LABEL = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII | re.IGNORECASE
+)
+HOST_SUFFIX = re.compile(r"(?:[a-z]{2,63}|xn--[a-z0-9-]+)", re.ASCII | re.IGNORECASE)
 
 
 class Artifact(TypedDict):
-    source_data_identifier: int
+    source_data_identifier: NotRequired[int]
     cef: dict[str, Any]
     name: str
 
@@ -124,19 +117,47 @@ def _is_ip(input_ip: str) -> bool:
     return False
 
 
-def _is_url(input_url: str) -> bool:
+def is_http_url(input_url: str) -> bool:
     try:
         parsed_url = urlparse(input_url)
-        return parsed_url.scheme in {"http", "https"} and bool(parsed_url.netloc)
-    except Exception:
+        host = parsed_url.hostname
+        if parsed_url.scheme not in {"http", "https"} or not host:
+            return False
+        # Accessing the port checks its syntax and range.
+        _port = parsed_url.port
+        authority = parsed_url.netloc.rsplit("@", 1)[-1]
+        if "\\" in parsed_url.netloc:
+            return False
+        if authority.startswith("["):
+            return ip_address(host).version == 6 and bool(
+                re.fullmatch(r"\[[^\]]+\](?::[0-9]+)?", authority)
+            )
+        if authority.endswith(":"):
+            return False
+        if host == "localhost":
+            return True
+        host = host.encode("idna").decode("ascii").removesuffix(".")
+    except (UnicodeError, ValueError):
         return False
+    labels = host.split(".")
+    if labels[-1].isdigit():
+        try:
+            return ip_address(host).version == 4
+        except ValueError:
+            return False
+    return (
+        len(host) <= 253
+        and len(labels) >= 2
+        and all(HOST_LABEL.fullmatch(label) for label in labels)
+        and bool(HOST_SUFFIX.fullmatch(labels[-1]))
+    )
 
 
 def is_ipv6(input_ip: str) -> bool:
     return bool(re.match(IPV6_REGEX, input_ip))
 
 
-def _refang_url(url: str) -> str:
+def refang_url(url: str) -> str:
     parsed = urlparse(url)
     scheme = parsed.scheme
 
@@ -151,7 +172,9 @@ def _refang_url(url: str) -> str:
 
 
 def _clean_url(url: str) -> str:
-    url = url.strip(">),.]\r\n")
+    url = url.strip(">),.\r\n")
+    if url.endswith("]") and url.count("]") > url.count("["):
+        url = url.rstrip("]")
 
     # Check before splicing, find returns -1 if not found
     # _and_ you will end up splicing on -1 (incorrectly)
@@ -161,8 +184,10 @@ def _clean_url(url: str) -> str:
     if ">" in url:
         url = url[: url.find(">")]
 
-    url = _refang_url(url)
-    return url
+    try:
+        return refang_url(url)
+    except ValueError:
+        return ""
 
 
 def _get_error_message_from_exception(e: Exception) -> tuple[str | int, str]:
@@ -212,7 +237,7 @@ class TextIOCParser:
             "pattern": URI_REGEX,
             "name": "URL Artifact",
             "clean": _clean_url,  # Additional cleaning of data from regex (Should return a string)
-            "validator": _is_url,
+            "validator": is_http_url,
         },
         {"cef": "fileHash", "pattern": HASH_REGEX, "name": "Hash Artifact"},
         {"cef": "email", "pattern": EMAIL_REGEX, "name": "Email Artifact"},
@@ -332,18 +357,21 @@ class TextIOCParser:
         return artifact
 
 
-def _grab_raw_text(action_result: Any, txt_file: str) -> tuple[bool, str | None]:
+def _grab_raw_text(txt_file: str) -> str:
     """This function will actually really work for any file which is basically raw text.
     html, rtf, and the list could go on
     """
     try:
         with open(txt_file, "rb") as fp:
             text = UnicodeDammit(fp.read()).unicode_markup
-        return phantom.APP_SUCCESS, text
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
-        error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(phantom.APP_ERROR, error_text), None
+        raise ActionFailure(
+            f"Error Code: {error_code}. Error Message: {error_message}"
+        ) from e
+    if text is None:
+        raise ActionFailure("Failed to parse input")
+    return text
 
 
 class PDFXrefObjectsToXML:
@@ -476,7 +504,7 @@ class PDFXrefObjectsToXML:
         return text
 
 
-def _pdf_to_text(action_result: Any, pdf_file: str) -> tuple[bool, str | None]:
+def _pdf_to_text(pdf_file: str) -> str:
     try:
         pagenums = set()
         output = StringIO()
@@ -490,52 +518,34 @@ def _pdf_to_text(action_result: Any, pdf_file: str) -> tuple[bool, str | None]:
         text = output.getvalue()
         output.close()
         text += PDFXrefObjectsToXML.pdf_xref_objects_to_xml(pdf_file)
-        return phantom.APP_SUCCESS, text
-    except PDFPasswordIncorrect:
-        return (
-            action_result.set_status(
-                phantom.APP_ERROR,
-                "Failed to parse pdf: The provided pdf is password protected",
-            ),
-            None,
-        )
-    except PDFEncryptionError:
-        return action_result.set_status(
-            phantom.APP_ERROR, "Failed to parse pdf: The provided pdf is encrypted"
-        ), None
-    except struct.error:
-        return (
-            action_result.set_status(
-                phantom.APP_ERROR,
-                "Failed to parse pdf: The provided pdf is password protected or is in different format",
-            ),
-            None,
-        )
+        return text
+    except PDFPasswordIncorrect as e:
+        raise ActionFailure(
+            "Failed to parse pdf: The provided pdf is password protected"
+        ) from e
+    except PDFEncryptionError as e:
+        raise ActionFailure("Failed to parse pdf: The provided pdf is encrypted") from e
+    except struct.error as e:
+        raise ActionFailure(
+            "Failed to parse pdf: The provided pdf is password protected or is in different format"
+        ) from e
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(
-            phantom.APP_ERROR, f"Failed to parse pdf: {error_text}"
-        ), None
+        raise ActionFailure(f"Failed to parse pdf: {error_text}") from e
 
 
-def _docx_to_text(action_result: Any, docx_file: str) -> tuple[bool, str | None]:
+def _docx_to_text(docx_file: str) -> str:
     try:
         doc = docx.Document(docx_file)
-    except zipfile.BadZipfile:
-        return (
-            action_result.set_status(
-                phantom.APP_ERROR,
-                "Failed to parse docx: The file might be corrupted or password protected or not a docx file",
-            ),
-            None,
-        )
+    except zipfile.BadZipfile as e:
+        raise ActionFailure(
+            "Failed to parse docx: The file might be corrupted or password protected or not a docx file"
+        ) from e
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(
-            phantom.APP_ERROR, f"Failed to parse docx: {error_text}"
-        ), None
+        raise ActionFailure(f"Failed to parse docx: {error_text}") from e
 
     full_text = []
 
@@ -556,7 +566,7 @@ def _docx_to_text(action_result: Any, docx_file: str) -> tuple[bool, str | None]
             target = cast(DocxPart, rel._target)
             full_text.extend(target.blob.decode(errors="replace").splitlines())
 
-    return phantom.APP_SUCCESS, "\n".join(full_text)
+    return "\n".join(full_text)
 
 
 def _read_csv_text(csv_file: str) -> str:
@@ -580,7 +590,7 @@ def _strip_csv_format_controls(value: Any) -> Any:
     return value
 
 
-def _csv_to_text(action_result: Any, csv_file: str) -> tuple[bool, str | None]:
+def _csv_to_text(csv_file: str) -> str:
     """This function really only exists due to a misunderstanding on how word boundaries (\b) work
     As it turns out, only word characters can invalidate word boundaries. So stuff like commas,
     brackets, gt and lt signs, etc. do not
@@ -593,20 +603,17 @@ def _csv_to_text(action_result: Any, csv_file: str) -> tuple[bool, str | None]:
                 text += " ".join(row)
                 text += " "  # The humanity of always having a trailing space
 
-        return phantom.APP_SUCCESS, text
+        return text
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(
-            phantom.APP_ERROR, f"Failed to parse csv: {error_text}"
-        ), None
+        raise ActionFailure(f"Failed to parse csv: {error_text}") from e
 
 
 def _html_to_text(
-    action_result: Any,
     html_file: str | None,
     text_val: str | None = None,
-) -> tuple[bool, str | None]:
+) -> str:
     """Similar to CSV, this is also unnecessary. It will trim /some/ of that fat from a normal HTML, however"""
     try:
         if text_val is None and html_file is not None:
@@ -636,150 +643,124 @@ def _html_to_text(
             re.sub(r"[\t\r\n]", "", str(value)).strip() for value in url_values if value
         ]
         text = " ".join(read_text + normalized_urls)
-        return phantom.APP_SUCCESS, text
+        return text
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(
-            phantom.APP_ERROR, f"Failed to parse html: {error_text}"
-        ), None
+        raise ActionFailure(f"Failed to parse html: {error_text}") from e
 
 
-def _join_thread(base_connector: Any, thread: threading.Thread) -> None:
-    base_connector._done = True
-    thread.join()
+def _report_pdf_progress(
+    report_progress: Callable[[str], None], done: threading.Event
+) -> None:
+    dots = 1
+    while not done.wait(1):
+        report_progress("Parsing PDF document" + "." * dots)
+        dots = dots % 5 + 1
 
 
-def _wait_for_parse(base_connector: Any) -> None:
-    while not base_connector._done:
-        time.sleep(0.1)
+def _extract_artifacts(
+    text: str,
+    parse_domains: bool,
+    report_progress: Callable[[str], None],
+    *,
+    keep_raw: bool = False,
+) -> list[Artifact]:
+    try:
+        parser = TextIOCParser(parse_domains)
+    except Exception as e:
+        raise ActionFailure(str(e)) from e
+
+    report_progress("Parsing for IOCs")
+    try:
+        artifacts = parser.parse_to_artifacts(text)
+        if keep_raw:
+            report_progress("Saving Raw Text")
+            artifacts.append(parser.add_artifact(text))
+    except Exception as e:
+        error_code, error_message = _get_error_message_from_exception(e)
+        raise ActionFailure(
+            f"Error Code: {error_code}. Error Message: {error_message}"
+        ) from e
+    return artifacts
 
 
 def parse_file(
-    base_connector: Any,
-    action_result: Any,
     file_info: FileInfo,
     parse_domains: bool = True,
     keep_raw: bool = False,
-) -> tuple[bool, dict[str, list[Artifact]] | None]:
-    """Parse a non-email file"""
+    *,
+    report_progress: Callable[[str], None],
+) -> list[Artifact]:
+    """Extract artifacts from a non-email file."""
 
-    try:
-        tiocp = TextIOCParser(parse_domains)
-    except Exception as e:
-        return action_result.set_status(phantom.APP_ERROR, str(e)), None
-
-    raw_text = None
     if file_info["type"] == "pdf":
-        """Parsing a PDF document over like, 10 pages starts to take a while
-        (A 80 something page document took like 5 - 10 minutes)
-        The thread is nice because it shows a constantly changing message,
-        which shows that the app isn't frozen, but it also stops watchdog
-        from terminating the app
-        """
-        thread = threading.Thread(target=_wait_for_parse, args=[base_connector])
+        report_progress("Parsing PDF document")
+        done = threading.Event()
+        thread = threading.Thread(
+            target=_report_pdf_progress, args=(report_progress, done)
+        )
         thread.start()
-        ret_val, raw_text = _pdf_to_text(action_result, file_info["path"])
-        _join_thread(base_connector, thread)
+        try:
+            raw_text = _pdf_to_text(file_info["path"])
+        finally:
+            done.set()
+            thread.join()
     elif file_info["type"] == "txt":
-        ret_val, raw_text = _grab_raw_text(action_result, file_info["path"])
+        raw_text = _grab_raw_text(file_info["path"])
     elif file_info["type"] == "docx":
-        ret_val, raw_text = _docx_to_text(action_result, file_info["path"])
+        raw_text = _docx_to_text(file_info["path"])
     elif file_info["type"] == "csv":
-        ret_val, raw_text = _csv_to_text(action_result, file_info["path"])
+        raw_text = _csv_to_text(file_info["path"])
     elif file_info["type"] == "html":
-        ret_val, raw_text = _html_to_text(action_result, file_info["path"])
+        raw_text = _html_to_text(file_info["path"])
     else:
-        return action_result.set_status(phantom.APP_ERROR, "Unexpected file type"), None
+        raise ActionFailure("Unexpected file type")
 
-    if _is_fail(ret_val) or raw_text is None:
-        return ret_val, None
+    return _extract_artifacts(
+        raw_text, parse_domains, report_progress, keep_raw=keep_raw
+    )
 
-    base_connector.save_progress("Parsing for IOCs")
+
+def parse_structured_file(file_info: FileInfo) -> list[Artifact]:
+    if file_info["type"] != "csv":
+        raise ActionFailure("Structured extraction only supported for CSV files")
+    artifacts: list[Artifact] = []
     try:
-        artifacts = tiocp.parse_to_artifacts(raw_text)
-        if keep_raw:
-            base_connector.save_progress("Saving Raw Text")
-            artifacts.append(tiocp.add_artifact(raw_text))
+        with StringIO(_read_csv_text(file_info["path"]), newline="") as fp:
+            reader = csv.DictReader(fp, restkey="other")
+            for row in reader:
+                row["source_file"] = file_info["name"]
+                artifacts.append(
+                    {
+                        "name": "CSV entry",
+                        "cef": {
+                            _strip_csv_format_controls(k): _strip_csv_format_controls(v)
+                            for k, v in row.items()
+                        },
+                    }
+                )
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(phantom.APP_ERROR, error_text), None
-    return phantom.APP_SUCCESS, {"artifacts": artifacts}
-
-
-def parse_structured_file(
-    action_result: Any, file_info: FileInfo
-) -> tuple[bool, dict[str, list[Artifact]] | None]:
-    if file_info["type"] == "csv":
-        csv_file = file_info["path"]
-        artifacts = []
-        try:
-            with StringIO(_read_csv_text(csv_file), newline="") as fp:
-                reader = csv.DictReader(
-                    fp, restkey="other"
-                )  # need to handle lines terminated in commas
-                for row in reader:
-                    row["source_file"] = file_info["name"]
-                    artifacts.append(
-                        {
-                            "name": "CSV entry",
-                            "cef": {
-                                _strip_csv_format_controls(
-                                    k
-                                ): _strip_csv_format_controls(v)
-                                for k, v in row.items()
-                            },
-                        }
-                    )  # make CSV entry artifact
-        except Exception as e:
-            error_code, error_message = _get_error_message_from_exception(e)
-            error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-            return (
-                action_result.set_status(
-                    phantom.APP_ERROR,
-                    f"Failed to parse structured CSV: {error_text}",
-                ),
-                None,
-            )
-    else:
-        return action_result.set_status(
-            phantom.APP_ERROR, "Structured extraction only supported for CSV files"
-        ), None
-    return phantom.APP_SUCCESS, {"artifacts": artifacts}
+        raise ActionFailure(f"Failed to parse structured CSV: {error_text}") from e
+    return artifacts
 
 
 def parse_text(
-    base_connector: Any,
-    action_result: Any,
     file_type: str | None,
     text_val: str,
     parse_domains: bool = True,
-) -> tuple[bool, dict[str, list[Artifact]] | None]:
-    """Parse a non-email file"""
+    *,
+    report_progress: Callable[[str], None],
+) -> list[Artifact]:
+    """Extract artifacts from raw text."""
 
-    try:
-        tiocp = TextIOCParser(parse_domains)
-    except Exception as e:
-        return action_result.set_status(phantom.APP_ERROR, str(e)), None
-
-    raw_text = None
     if file_type == "html":
-        ret_val, raw_text = _html_to_text(action_result, None, text_val=text_val)
-    elif file_type == "txt" or file_type == "csv":
-        ret_val, raw_text = phantom.APP_SUCCESS, text_val
+        raw_text = _html_to_text(None, text_val=text_val)
+    elif file_type in {"txt", "csv"}:
+        raw_text = text_val
     else:
-        return action_result.set_status(phantom.APP_ERROR, "Unexpected file type"), None
+        raise ActionFailure("Unexpected file type")
 
-    if _is_fail(ret_val) or raw_text is None:
-        return ret_val, None
-
-    base_connector.save_progress("Parsing for IOCs")
-    try:
-        artifacts = tiocp.parse_to_artifacts(raw_text)
-    except Exception as e:
-        error_code, error_message = _get_error_message_from_exception(e)
-        error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(phantom.APP_ERROR, error_text), None
-
-    return phantom.APP_SUCCESS, {"artifacts": artifacts}
+    return _extract_artifacts(raw_text, parse_domains, report_progress)

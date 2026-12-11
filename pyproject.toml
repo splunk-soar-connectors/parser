@@ -1,18 +1,19 @@
 [project]
 name = "parser"
-version = "2.10.9"
+version = "2.10.12"
 description = "This app extracts IOCs from various files such as PDFs, emails, or raw text"
 license = "Copyright (c) 2017-2026 Splunk Inc."
-requires-python = ">=3.13, <3.15"
+requires-python = ">=3.13, <3.16, !=3.14.*"
 authors = [
 ]
 dependencies = [
     "beautifulsoup4>=4.14.0",
     "charset-normalizer>=2.0",
     "pdfminer.six>=20250506",
-    "pyopenssl==26.0.0",
+    "pyopenssl==26.5.1",
     "python-docx==1.1.2",
-    "splunk-soar-sdk==6.1.2",
+    "python-magic==0.4.27",
+    "splunk-soar-sdk==10.0.0",
 ]
 
 [tool.soar.app]
@@ -40,14 +41,14 @@ environments = [
     "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'",
     "sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version == '3.13'",
     "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.13'",
-    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.14'",
-    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.14'",
-    "sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version == '3.14'",
-    "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.14'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.15'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.15'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version == '3.15'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.15'",
 ]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'",
-    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.14'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.15'",
 ]
 
 [tool.ruff]
