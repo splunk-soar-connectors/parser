@@ -115,6 +115,7 @@ def test_omitted_defaults_are_optional_in_manifest_and_applied_at_runtime():
         "parse_domains": True,
         "run_automation": True,
         "is_structured": False,
+        "return_artifacts": False,
         "keep_raw": False,
         "severity": "medium",
         "custom_remap_json": "{}",
@@ -123,6 +124,104 @@ def test_omitted_defaults_are_optional_in_manifest_and_applied_at_runtime():
         assert getattr(params, name) == expected
         assert schema[name]["default"] == expected
         assert schema[name]["required"] is False
+
+
+@pytest.mark.parametrize(
+    ("file_type", "text"),
+    [
+        ("txt", "Indicators: 192.0.2.42 and 198.51.100.42"),
+        ("html", "<p>Indicators: 192.0.2.42 and 198.51.100.42</p>"),
+    ],
+)
+def test_return_artifacts_caps_results_and_preserves_remapped_cef(
+    client, file_type, text
+):
+    params = ExtractIocParams(
+        text=text,
+        file_type=file_type,
+        return_artifacts=True,
+        max_artifacts=1,
+        custom_remap_json='{"sourceAddress": "custom_ip"}',
+    )
+
+    result = run_action(params, client)
+
+    assert result.get_status()
+    [artifact] = result.get_data()
+    assert artifact["name"] == "IP Artifact"
+    assert artifact["cef"]["custom_ip"] in {"192.0.2.42", "198.51.100.42"}
+    assert summary(client) == {
+        "artifacts_found": 2,
+        "artifacts_ingested": 0,
+        "artifacts_created": 0,
+    }
+    client.get.assert_not_called()
+    client.container.create.assert_not_called()
+    client.post.assert_not_called()
+    client.vault.get_attachment.assert_not_called()
+    client.vault.add_attachment.assert_not_called()
+
+
+def test_return_artifacts_accepts_text_with_no_indicators(client):
+    params = ExtractIocParams(
+        text="Nothing to report", file_type="txt", return_artifacts=True
+    )
+
+    result = run_action(params, client)
+
+    assert result.get_status()
+    assert result.get_data() == []
+    assert summary(client) == {
+        "artifacts_found": 0,
+        "artifacts_ingested": 0,
+        "artifacts_created": 0,
+    }
+    client.container.create.assert_not_called()
+    client.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"text": None}, {"vault_id": VAULT_ID}, {"container_id": 77}]
+)
+def test_return_artifacts_requires_text_without_vault_or_container(client, overrides):
+    args = {"text": "192.0.2.42", "file_type": "txt", "return_artifacts": True}
+
+    result = run_action(ExtractIocParams(**(args | overrides)), client)
+
+    assert not result.get_status()
+    assert (
+        result.get_message()
+        == "Returning artifacts requires text without a Vault ID or container ID"
+    )
+    client.get.assert_not_called()
+    client.container.create.assert_not_called()
+    client.vault.get_attachment.assert_not_called()
+    client.post.assert_not_called()
+
+
+@pytest.mark.parametrize("overrides", [{}, {"return_artifacts": False}])
+def test_return_artifacts_defaults_to_saving(client, overrides):
+    params = ExtractIocParams(
+        text="192.0.2.42", file_type="txt", label="events", **overrides
+    )
+
+    result = run_action(params, client)
+
+    assert result.get_status()
+    assert result.get_data() == []
+    client.container.create.assert_called_once_with(
+        {"name": "Parser Text Parse Results", "label": "events", "severity": "medium"}
+    )
+    client.post.assert_called_once_with("rest/artifact", json=client.saved)
+    [artifact] = client.saved
+    assert artifact["container_id"] == 77
+    assert artifact["cef"] == {"sourceAddress": "192.0.2.42"}
+    assert summary(client) == {
+        "artifacts_found": 1,
+        "artifacts_ingested": 1,
+        "artifacts_created": 1,
+        "container_id": 77,
+    }
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -617,6 +716,7 @@ def test_registered_action_has_empty_non_email_data_and_email_header_datapaths(
     datapaths = {field["data_path"] for field in action.meta.model_dump()["output"]}
     assert "action_result.data" not in datapaths
     assert "action_result.data.*.From" in datapaths
+    assert "action_result.data.*.cef.sourceAddress" in datapaths
     client.post.assert_not_called()
 
 

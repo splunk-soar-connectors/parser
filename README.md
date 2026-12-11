@@ -50,7 +50,7 @@ Create IOC artifacts from a file in the vault or raw text
 Type: **generic** <br>
 Read only: **False**
 
-Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is mandatory to run an action. It will display an error message if both of them are not mentioned. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>
+Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is required when saving artifacts. To return artifacts without saving, enable <b>return_artifacts</b> and supply text without a Vault ID or Container ID. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>
 
 #### Action Parameters
 
@@ -70,6 +70,7 @@ PARAMETER | REQUIRED | DESCRIPTION | TYPE | CONTAINS
 **parse_domains** | optional | Parse domains from artifacts | boolean | |
 **artifact_tags** | optional | Tags to add to artifacts (comma separated). Tag should only contain characters A-Z, a-z, 0-9, \_, and -. Blank spaces will be ignored | string | |
 **keep_raw** | optional | Save raw text to artifact | boolean | |
+**return_artifacts** | optional | Return artifacts from text as action data without saving them | boolean | |
 
 #### Action Output
 
@@ -91,6 +92,13 @@ action_result.parameter.severity | string | | |
 action_result.parameter.parse_domains | boolean | | |
 action_result.parameter.artifact_tags | string | | |
 action_result.parameter.keep_raw | boolean | | |
+action_result.parameter.return_artifacts | boolean | | |
+action_result.data.\*.name | string | | |
+action_result.data.\*.cef.sourceAddress | string | `ip` | |
+action_result.data.\*.cef.requestURL | string | `url` | |
+action_result.data.\*.cef.destinationDnsDomain | string | `domain` | |
+action_result.data.\*.cef.fileHash | string | `hash` | |
+action_result.data.\*.cef.email | string | `email` | |
 action_result.data.\*.Content-Language | string | | en-US |
 action_result.data.\*.Content-Type | string | | multipart/alternative; boundary="0000000000005233b405c7737dbe" |
 action_result.data.\*.Date | string | | Mon, 19 Jul 2021 11:18:40 +0530 |

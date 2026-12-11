@@ -119,9 +119,26 @@ class ExtractIocParams(Params):
         description="Save raw text to artifact", default=False, required=False
     )
 
+    return_artifacts: bool = Param(
+        description="Return artifacts from text as action data without saving them",
+        default=False,
+        required=False,
+    )
+
+
+class IocCefOutput(PermissiveActionOutput):
+    sourceAddress: str | None = OutputField(cef_types=["ip"])
+    requestURL: str | None = OutputField(cef_types=["url"])
+    destinationDnsDomain: str | None = OutputField(cef_types=["domain"])
+    fileHash: str | None = OutputField(cef_types=["hash"])
+    email: str | None = OutputField(cef_types=["email"])
+
 
 class ExtractIocOutput(PermissiveActionOutput):
-    """Preserve arbitrary email header names and string-or-list values at runtime."""
+    """Preserve arbitrary email headers and remapped CEF fields."""
+
+    name: str | None = OutputField()
+    cef: IocCefOutput | None = OutputField()
 
     Content_Language: str | None = OutputField(
         example_values=["en-US"], alias="Content-Language"
@@ -299,7 +316,9 @@ class ExtractIocOutput(PermissiveActionOutput):
 class ExtractIocSummary(ActionOutput):
     artifacts_found: int = OutputField(example_values=[13])
     artifacts_ingested: int = OutputField(example_values=[1])
-    container_id: int = OutputField(column_name="Container ID", example_values=[1776])
+    container_id: int | None = OutputField(
+        column_name="Container ID", example_values=[1776]
+    )
     artifacts_created: int = OutputField(example_values=[1])
     attachments_uploaded: int | None = OutputField(example_values=[1])
 
@@ -351,7 +370,12 @@ def parse_file(params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]):
 def _extract_iocs(
     params: ExtractIocParams, soar: SOARClient[ExtractIocSummary]
 ) -> ActionResult:
-    if params.container_id is None and params.label is None:
+    if params.return_artifacts:
+        if not params.text or params.vault_id or params.container_id is not None:
+            raise InvalidInput(
+                "Returning artifacts requires text without a Vault ID or container ID"
+            )
+    elif params.container_id is None and params.label is None:
         raise InvalidInput("A label must be specified if no container ID is provided")
     if params.container_id is not None and params.container_id <= 0:
         raise InvalidInput("Please provide a valid integer value in container_id")
@@ -463,9 +487,27 @@ def _extract_iocs(
         apply_remap(artifacts, custom_mapping)
 
     artifacts_found = len(artifacts)
-    artifacts_to_save = (
+    selected_artifacts = (
         artifacts[: params.max_artifacts] if params.max_artifacts else artifacts
     )
+    if params.return_artifacts:
+        result = ActionResult(
+            status=True,
+            message=f"Artifacts found: {artifacts_found}",
+            param=params.model_dump(),
+        )
+        summary = ExtractIocSummary(
+            artifacts_found=artifacts_found,
+            artifacts_ingested=0,
+            artifacts_created=0,
+            container_id=None,
+            attachments_uploaded=None,
+        )
+        result.set_summary(summary.model_dump(exclude_none=True))
+        for artifact in selected_artifacts:
+            result.add_data(ExtractIocOutput(**artifact).model_dump(by_alias=True))
+        return result
+
     if params.container_id is None:
         container_id = soar.container.create(
             {
@@ -477,7 +519,7 @@ def _extract_iocs(
     else:
         container_id = params.container_id
     # Preserve legacy field order for SOAR's artifact deduplication hash.
-    for artifact in artifacts_to_save:
+    for artifact in selected_artifacts:
         artifact.update(
             {
                 "container_id": container_id,
@@ -486,7 +528,7 @@ def _extract_iocs(
                 "run_automation": params.run_automation,
             }
         )
-    saved = save_artifacts(soar, artifacts_to_save, container_id)
+    saved = save_artifacts(soar, selected_artifacts, container_id)
     return _extraction_result(params, container_id, artifacts_found, saved)
 
 
@@ -502,7 +544,7 @@ def register_actions(app: App) -> App:
         output_class=ExtractIocOutput,
         render_as="table",
         summary_type=ExtractIocSummary,
-        verbose="Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is mandatory to run an action. It will display an error message if both of them are not mentioned. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>",
+        verbose="Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is required when saving artifacts. To return artifacts without saving, enable <b>return_artifacts</b> and supply text without a Vault ID or Container ID. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>",
     )
     return app
 
