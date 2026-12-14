@@ -25,7 +25,7 @@ from httpx2 import HTTPStatusError, ReadTimeout, Request, Response
 from soar_sdk.apis.container import Container
 from soar_sdk.exceptions import SoarAPIError
 
-from src.app import ExtractIocOutput, ExtractIocParams, app, parse_file
+from src.app import ExtractIocParams, app, parse_file
 from src.email_processor import ParserEmailProcessor
 from src.parser_methods import parse_file as parse_vault_file
 
@@ -215,6 +215,7 @@ def test_return_artifacts_defaults_to_saving(client, overrides):
     client.post.assert_called_once_with("rest/artifact", json=client.saved)
     [artifact] = client.saved
     assert artifact["container_id"] == 77
+    assert artifact["severity"] == "medium"
     assert artifact["cef"] == {"sourceAddress": "192.0.2.42"}
     assert summary(client) == {
         "artifacts_found": 1,
@@ -271,7 +272,6 @@ def test_email_extracts_all_body_iocs_and_honors_automation_and_tags(client, ena
             parse_domains=enabled,
             run_automation=enabled,
             artifact_tags="review, second-tag",
-            severity="high",
         ),
         client,
     )
@@ -290,7 +290,6 @@ def test_email_extracts_all_body_iocs_and_honors_automation_and_tags(client, ena
     assert all(
         artifact["run_automation"] is enabled
         and artifact["tags"] == ["review", "second-tag"]
-        and artifact["severity"] == "high"
         for artifact in client.saved
     )
     assert summary(client) == {
@@ -335,20 +334,34 @@ def test_email_attachment_without_iocs_is_saved_and_counted(client):
     }
 
 
-def test_email_headers_retain_first_casing_custom_names_and_repeated_values(client):
+@pytest.mark.parametrize(
+    ("received_headers", "expected_received"),
+    [
+        ("", {}),
+        ("Received: first\n", {"Received": ["first"]}),
+        ("received: first\n", {"received": ["first"]}),
+        (
+            "Received: first\nreceived: second\nRECEIVED: third\n",
+            {"Received": ["first", "second", "third"]},
+        ),
+    ],
+)
+def test_email_received_headers_are_lists(
+    client, mocker, received_headers, expected_received
+):
+    warning = mocker.patch("soar_sdk.action_results.warning")
     client.email_path.write_text(
-        "from: a@example.com\nTo: b@example.com\nReceived: first\nreceived: second\nRECEIVED: third\nX-Custom-Header: retained\n\nbody\n"
+        f"from: a@example.com\nTo: b@example.com\n{received_headers}"
+        "X-Custom-Header: retained\n\nbody\n"
     )
     (result,) = run_action(email_params(), client).get_data()
     assert result == {
         "from": "a@example.com",
         "To": "b@example.com",
-        "Received": ["first", "second", "third"],
         "X-Custom-Header": "retained",
+        **expected_received,
     }
-    assert "action_result.data.*.Received" in {
-        field["data_path"] for field in ExtractIocOutput._to_json_schema()
-    }
+    warning.assert_not_called()
 
 
 def test_email_artifact_preserves_explicit_decoded_address_headers(client):
@@ -400,14 +413,28 @@ def test_email_header_fallback_only_decodes_bounded_encoded_words(client):
     assert cef["emailHeaders"]["decodedSubject"] == "valid word"
 
 
-def test_email_container_retains_legacy_sdi_and_saves_artifacts_separately(client):
-    write_email(client)
-    run_action(email_params(container_id=None, label="events"), client)
+@pytest.mark.parametrize(
+    "overrides",
+    [{}, {"severity": "high"}],
+    ids=["severity-omitted", "severity-explicit"],
+)
+def test_email_saves_with_legacy_container_identity_and_default_severity(
+    client, overrides
+):
+    write_email(client, attachments=1)
+    result = run_action(
+        email_params(container_id=None, label="events", **overrides), client
+    )
+    assert result.get_status()
+    assert client.container.create.call_count == 1
     container = client.container.create.call_args.args[0]
     assert container["source_data_identifier"] == VAULT_ID
     assert container["run_automation"] is False
     assert "artifacts" not in container
+    assert "severity" not in container
+    assert any(artifact["name"] == "Vault Artifact" for artifact in client.saved)
     assert all(artifact["container_id"] == 77 for artifact in client.saved)
+    assert all("severity" not in artifact for artifact in client.saved)
 
 
 def test_email_replay_uses_existing_container_from_http_400(client):
@@ -716,6 +743,8 @@ def test_registered_action_has_empty_non_email_data_and_email_header_datapaths(
     datapaths = {field["data_path"] for field in action.meta.model_dump()["output"]}
     assert "action_result.data" not in datapaths
     assert "action_result.data.*.From" in datapaths
+    assert "action_result.data.*.Received.*" in datapaths
+    assert "action_result.data.*.Received" not in datapaths
     assert "action_result.data.*.cef.sourceAddress" in datapaths
     client.post.assert_not_called()
 

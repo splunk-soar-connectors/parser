@@ -105,7 +105,7 @@ class ExtractIocParams(Params):
         required=False,
     )
     severity: str = Param(
-        description="Severity for the newly created artifacts",
+        description="Severity for containers and artifacts created from non-email input. Email uses the SOAR default.",
         default="medium",
         required=False,
     )
@@ -191,7 +191,7 @@ class ExtractIocOutput(PermissiveActionOutput):
     X_MS_TNEF_Correlator: str | None = OutputField(
         example_values=["xyz"], alias="X-MS-TNEF-Correlator"
     )
-    Received: str | None = OutputField(
+    Received: list[str] | None = OutputField(
         example_values=[
             "from mansh7fre.z21h3fdhjbvjhjhjjgqechox4fh.zx.internal.cloudapp.net ([20.77.122.17])\r\n        by smtp.test.com with ESMTPSA id t12-20020adff60c000000b002366ded5864sm7050556wrp.116.2022.10.31.06.25.08\r\n        for <sgdsg@test.com>\r\n        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);\r\n        Mon, 31 Oct 2022 06:25:08 -0700 (PDT)"  # pragma: allowlist secret
         ]

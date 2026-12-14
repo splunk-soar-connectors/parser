@@ -66,7 +66,7 @@ PARAMETER | REQUIRED | DESCRIPTION | TYPE | CONTAINS
 **remap_cef_fields** | optional | Remap the CEF fields with new field names; Optionally, also apply an internal CEF -> CIM field name mapping. Note: (source|destination)Address will be mapped to (src|dest)\_ip respectively instead of src|dest (not applicable to .eml filetype) | string | |
 **custom_remap_json** | optional | Custom set of CEF field name mappings. This is a serialized json dictionary (json.dumps) of Key/Value pairs where Key is an existing field name and Value is the resultant name (not applicable to .eml filetype) | string | |
 **run_automation** | optional | Enable run_automation for newly created artifacts | boolean | |
-**severity** | optional | Severity for the newly created artifacts | string | |
+**severity** | optional | Severity for containers and artifacts created from non-email input. Email uses the SOAR default. | string | |
 **parse_domains** | optional | Parse domains from artifacts | boolean | |
 **artifact_tags** | optional | Tags to add to artifacts (comma separated). Tag should only contain characters A-Z, a-z, 0-9, \_, and -. Blank spaces will be ignored | string | |
 **keep_raw** | optional | Save raw text to artifact | boolean | |
@@ -116,7 +116,7 @@ action_result.data.\*.X-MS-Exchange-Organization-RecordReviewCfmType | string | 
 action_result.data.\*.X-MS-Exchange-Organization-SCL | string | | -1 |
 action_result.data.\*.X-MS-Has-Attach | string | | yes |
 action_result.data.\*.X-MS-TNEF-Correlator | string | | xyz |
-action_result.data.\*.Received | string | | from mansh7fre.z21h3fdhjbvjhjhjjgqechox4fh.zx.internal.cloudapp.net ([20.77.122.17])
+action_result.data.\*.Received.\* | string | | from mansh7fre.z21h3fdhjbvjhjhjjgqechox4fh.zx.internal.cloudapp.net ([20.77.122.17])
 by smtp.test.com with ESMTPSA id t12-20020adff60c000000b002366ded5864sm7050556wrp.116.2022.10.31.06.25.08
 for <sgdsg@test.com>
 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);

@@ -568,9 +568,10 @@ def process_email(
     headers: dict[str, Any] = {}
     normalized: dict[str, str] = {}
     for key, value in message_headers:
-        name = normalized.setdefault(key.lower(), key)
+        normalized_key = key.lower()
+        name = normalized.setdefault(normalized_key, key)
         if name not in headers:
-            headers[name] = value
+            headers[name] = [value] if normalized_key == "received" else value
         elif isinstance(headers[name], list):
             headers[name].append(value)
         else:
@@ -610,7 +611,6 @@ def process_email(
                 {
                     "source_data_identifier": vault_id,
                     "label": params.label,
-                    "severity": params.severity.lower(),
                     "run_automation": False,
                 }
             )
@@ -653,7 +653,6 @@ def process_email(
                     "source_data_identifier": identifier,
                     "container_id": container_id,
                     "tags": tags,
-                    "severity": params.severity.lower(),
                     "run_automation": params.run_automation,
                 }
             )
