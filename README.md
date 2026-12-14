@@ -1,10 +1,10 @@
 # Parser
 
 Publisher: Splunk <br>
-Connector Version: 2.10.9 <br>
+Connector Version: 2.10.12 <br>
 Product Vendor: Splunk <br>
 Product Name: Parser <br>
-Minimum Product Version: 7.1.0
+Minimum Product Version: 7.0.0
 
 This app extracts IOCs from various files such as PDFs, emails, or raw text
 
@@ -18,7 +18,30 @@ with [.]
 
 ### Supported Actions
 
+[test connectivity](#action-test-connectivity) - test connectivity <br>
 [extract ioc](#action-extract-ioc) - Create IOC artifacts from a file in the vault or raw text
+
+## action: 'test connectivity'
+
+test connectivity
+
+Type: **test** <br>
+Read only: **True**
+
+Basic test for app.
+
+#### Action Parameters
+
+No parameters are required for this action
+
+#### Action Output
+
+DATA PATH | TYPE | CONTAINS | EXAMPLE VALUES
+--------- | ---- | -------- | --------------
+action_result.status | string | | success failure |
+action_result.message | string | | |
+summary.total_objects | numeric | | 1 |
+summary.total_objects_successful | numeric | | 1 |
 
 ## action: 'extract ioc'
 
@@ -27,7 +50,7 @@ Create IOC artifacts from a file in the vault or raw text
 Type: **generic** <br>
 Read only: **False**
 
-Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is mandatory to run an action. It will display an error message if both of them are not mentioned. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>
+Specify either text or vault_id. If text is used only file_types of csv, html, and txt can be selected. <br/><br/>If vault_id is used and the [file_type] is left blank, the app will try to determine what type of file it is on its own. <br/><br/> When parsing an email file (.eml), the <b>file_type</b> parameter must be set to <b>email</b>. <br/> <br/> <b>Label</b> or <b>Container ID</b> is required when saving artifacts. To return artifacts without saving, enable <b>return_artifacts</b> and supply text without a Vault ID or Container ID. <br/> <br/> <b> Caveats:</b> <ul><li>If the [file_type] you chose related to [vault_id] is incorrect, you will have an unexpected output scenario.</li></ul>
 
 #### Action Parameters
 
@@ -43,31 +66,39 @@ PARAMETER | REQUIRED | DESCRIPTION | TYPE | CONTAINS
 **remap_cef_fields** | optional | Remap the CEF fields with new field names; Optionally, also apply an internal CEF -> CIM field name mapping. Note: (source|destination)Address will be mapped to (src|dest)\_ip respectively instead of src|dest (not applicable to .eml filetype) | string | |
 **custom_remap_json** | optional | Custom set of CEF field name mappings. This is a serialized json dictionary (json.dumps) of Key/Value pairs where Key is an existing field name and Value is the resultant name (not applicable to .eml filetype) | string | |
 **run_automation** | optional | Enable run_automation for newly created artifacts | boolean | |
-**severity** | optional | Severity for the newly created artifacts | string | |
+**severity** | optional | Severity for containers and artifacts created from non-email input. Email uses the SOAR default. | string | |
 **parse_domains** | optional | Parse domains from artifacts | boolean | |
 **artifact_tags** | optional | Tags to add to artifacts (comma separated). Tag should only contain characters A-Z, a-z, 0-9, \_, and -. Blank spaces will be ignored | string | |
 **keep_raw** | optional | Save raw text to artifact | boolean | |
+**return_artifacts** | optional | Return artifacts from text as action data without saving them | boolean | |
 
 #### Action Output
 
 DATA PATH | TYPE | CONTAINS | EXAMPLE VALUES
 --------- | ---- | -------- | --------------
-action_result.status | string | | success failed |
-action_result.parameter.artifact_tags | string | | tag1, tag2 |
-action_result.parameter.container_id | numeric | | 1776 |
-action_result.parameter.custom_remap_json | string | | {"a": "fileHash", "b": "sourceAddress"} |
-action_result.parameter.file_type | string | | txt email pdf docx csv html |
-action_result.parameter.is_structured | boolean | | True False |
-action_result.parameter.keep_raw | boolean | | True False |
-action_result.parameter.label | string | | Events |
-action_result.parameter.max_artifacts | numeric | | 100 |
-action_result.parameter.parse_domains | boolean | | True False |
-action_result.parameter.remap_cef_fields | string | | Apply custom remap and apply CEF -> CIM remapping after |
-action_result.parameter.run_automation | boolean | | True False |
-action_result.parameter.severity | string | | low |
-action_result.parameter.text | string | | Test string to extract IOCs from |
-action_result.parameter.vault_id | string | `vault id` | 3d6ef06ab51be5a86cdfaba246db2c2ab1d07795 |
-action_result.data | string | | |
+action_result.status | string | | success failure |
+action_result.message | string | | |
+action_result.parameter.vault_id | string | `vault id` | |
+action_result.parameter.file_type | string | | |
+action_result.parameter.text | string | | |
+action_result.parameter.is_structured | boolean | | |
+action_result.parameter.label | string | | |
+action_result.parameter.max_artifacts | numeric | | |
+action_result.parameter.container_id | numeric | | |
+action_result.parameter.remap_cef_fields | string | | |
+action_result.parameter.custom_remap_json | string | | |
+action_result.parameter.run_automation | boolean | | |
+action_result.parameter.severity | string | | |
+action_result.parameter.parse_domains | boolean | | |
+action_result.parameter.artifact_tags | string | | |
+action_result.parameter.keep_raw | boolean | | |
+action_result.parameter.return_artifacts | boolean | | |
+action_result.data.\*.name | string | | |
+action_result.data.\*.cef.sourceAddress | string | `ip` | |
+action_result.data.\*.cef.requestURL | string | `url` | |
+action_result.data.\*.cef.destinationDnsDomain | string | `domain` | |
+action_result.data.\*.cef.fileHash | string | `hash` | |
+action_result.data.\*.cef.email | string | `email` | |
 action_result.data.\*.Content-Language | string | | en-US |
 action_result.data.\*.Content-Type | string | | multipart/alternative; boundary="0000000000005233b405c7737dbe" |
 action_result.data.\*.Date | string | | Mon, 19 Jul 2021 11:18:40 +0530 |
@@ -85,7 +116,7 @@ action_result.data.\*.X-MS-Exchange-Organization-RecordReviewCfmType | string | 
 action_result.data.\*.X-MS-Exchange-Organization-SCL | string | | -1 |
 action_result.data.\*.X-MS-Has-Attach | string | | yes |
 action_result.data.\*.X-MS-TNEF-Correlator | string | | xyz |
-action_result.data.\*.Received | string | | from mansh7fre.z21h3fdhjbvjhjhjjgqechox4fh.zx.internal.cloudapp.net ([20.77.122.17])
+action_result.data.\*.Received.\* | string | | from mansh7fre.z21h3fdhjbvjhjhjjgqechox4fh.zx.internal.cloudapp.net ([20.77.122.17])
 by smtp.test.com with ESMTPSA id t12-20020adff60c000000b002366ded5864sm7050556wrp.116.2022.10.31.06.25.08
 for <sgdsg@test.com>
 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
@@ -270,8 +301,9 @@ action_result.data.\*.X-MS-Exchange-Organization-Network-Message-Id | string | |
 action_result.summary.artifacts_found | numeric | | 13 |
 action_result.summary.artifacts_ingested | numeric | | 1 |
 action_result.summary.container_id | numeric | | 1776 |
-action_result.message | string | | Container id: 52069, Artifacts found: 27 |
-summary.total_objects | numeric | | 2 |
+action_result.summary.artifacts_created | numeric | | 1 |
+action_result.summary.attachments_uploaded | numeric | | 1 |
+summary.total_objects | numeric | | 1 |
 summary.total_objects_successful | numeric | | 1 |
 
 ______________________________________________________________________
