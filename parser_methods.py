@@ -42,7 +42,6 @@ from pdfminer.pdftypes import PDFObjectNotFound, PDFObjRef, PDFStream
 from pdfminer.psparser import PSKeyword, PSLiteral
 from pdfminer.utils import isnumber
 
-
 if TYPE_CHECKING:
     from phantom.action_result import ActionResult
     from phantom.base_connector import BaseConnector
@@ -350,7 +349,7 @@ class PDFXrefObjectsToXML:
         """Encode characters of text"""
         buf = StringIO()
         for byte in data:
-            if byte < 32 or 127 <= byte or byte in ESCAPE:
+            if byte < 32 or byte >= 127 or byte in ESCAPE:
                 buf.write(f"&#{byte};")
             else:
                 buf.write(chr(byte))
@@ -421,7 +420,7 @@ class PDFXrefObjectsToXML:
     def dump_trailers(cls, text: str, doc: PDFDocument) -> str:
         """Iterate trough xrefs and convert trailer of xref to XML"""
         for xref in doc.xrefs:
-            if trailer := getattr(xref, "trailer"):
+            if trailer := xref.trailer:
                 text += "<trailer>\n"
                 cls.dump_xml(text, trailer)
                 text += "\n</trailer>\n\n"

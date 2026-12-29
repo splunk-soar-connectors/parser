@@ -39,7 +39,6 @@ from django.core.validators import URLValidator
 from phantom.vault import Vault
 from requests.structures import CaseInsensitiveDict
 
-
 if TYPE_CHECKING:
     from email.message import Message
 
