@@ -58,7 +58,11 @@ class ParseFileParams:
     def __post_init__(self) -> None:
         self.severity = self.severity.lower()
         self.remap_cef_fields = self.remap_cef_fields.lower()
-        self.artifact_tags_list = [tag for tag in (_tag.strip().replace(" ", "") for _tag in self.artifact_tags.split(",")) if tag]
+        self.artifact_tags_list = [
+            tag
+            for tag in (_tag.strip().replace(" ", "") for _tag in self.artifact_tags.split(","))
+            if tag
+        ]
 
         if self.custom_remap_json:
             try:
@@ -178,16 +182,22 @@ class ParserConnector(BaseConnector):
 
         return HeaderResult(phantom.APP_SUCCESS, header_dict)
 
-    def _get_email_data_from_vault(self, vault_id: str, action_result: ActionResult) -> EmailVaultData:
+    def _get_email_data_from_vault(
+        self, vault_id: str, action_result: ActionResult
+    ) -> EmailVaultData:
         email_data = None
         email_id = vault_id
 
         try:
-            _, _, vault_meta_info = ph_rules.vault_info(container_id=self.get_container_id(), vault_id=vault_id)
+            _, _, vault_meta_info = ph_rules.vault_info(
+                container_id=self.get_container_id(), vault_id=vault_id
+            )
             if not vault_meta_info:
                 self.debug_print(f"Error while fetching meta information for vault ID: {vault_id}")
                 return EmailVaultData(
-                    action_result.set_status(phantom.APP_ERROR, consts.PARSER_ERR_FILE_NOT_IN_VAULT),
+                    action_result.set_status(
+                        phantom.APP_ERROR, consts.PARSER_ERR_FILE_NOT_IN_VAULT
+                    ),
                     None,
                     None,
                 )
@@ -196,7 +206,9 @@ class ParserConnector(BaseConnector):
         except Exception as e:
             self._dump_error_log(e)
             return EmailVaultData(
-                action_result.set_status(phantom.APP_ERROR, "Could not get file path for vault item"),
+                action_result.set_status(
+                    phantom.APP_ERROR, "Could not get file path for vault item"
+                ),
                 None,
                 None,
             )
@@ -235,11 +247,15 @@ class ParserConnector(BaseConnector):
 
         # Check for file in vault
         try:
-            _, _, vault_meta = ph_rules.vault_info(container_id=self.get_container_id(), vault_id=vault_id)
+            _, _, vault_meta = ph_rules.vault_info(
+                container_id=self.get_container_id(), vault_id=vault_id
+            )
             if not vault_meta:
                 self.debug_print(f"Error while fetching meta information for vault ID: {vault_id}")
                 return FileInfoResult(
-                    action_result.set_status(phantom.APP_ERROR, consts.PARSER_ERR_FILE_NOT_IN_VAULT),
+                    action_result.set_status(
+                        phantom.APP_ERROR, consts.PARSER_ERR_FILE_NOT_IN_VAULT
+                    ),
                     None,
                 )
             vault_meta = list(vault_meta)
@@ -257,7 +273,9 @@ class ParserConnector(BaseConnector):
                     file_meta = meta
                     break
             else:
-                self.debug_print(f"Unable to find a file for the vault ID: '{vault_id}' in the container ID: '{self.get_container_id()}'")
+                self.debug_print(
+                    f"Unable to find a file for the vault ID: '{vault_id}' in the container ID: '{self.get_container_id()}'"
+                )
         except Exception:
             self.error_print(
                 f"Error occurred while finding a file for the vault ID: '{vault_id}' in the container ID: '{self.get_container_id()}'"
@@ -266,7 +284,9 @@ class ParserConnector(BaseConnector):
             file_meta = vault_meta[0]
 
         if not file_meta:
-            self.debug_print(f"Unable to find a file for the vault ID: '{vault_id}' in the container ID: '{self.get_container_id()}'")
+            self.debug_print(
+                f"Unable to find a file for the vault ID: '{vault_id}' in the container ID: '{self.get_container_id()}'"
+            )
             self.debug_print("Considering the first file as the required file")
             file_meta = vault_meta[0]
 
@@ -317,7 +337,9 @@ class ParserConnector(BaseConnector):
             "tags": artifact_tags_list,
         }
 
-        ret_val, response = parser_email.process_email(self, email_data, email_id, config, label, container_id, None)
+        ret_val, response = parser_email.process_email(
+            self, email_data, email_id, config, label, container_id, None
+        )
 
         if phantom.is_fail(ret_val):
             return action_result.set_status(phantom.APP_ERROR, response["message"])
@@ -457,9 +479,13 @@ class ParserConnector(BaseConnector):
                 param.max_artifacts = int(param.max_artifacts)
             except Exception as e:
                 self._dump_error_log(e)
-                raise ValueError("Please provide a valid non-zero positive integer value in max_artifacts") from None
+                raise ValueError(
+                    "Please provide a valid non-zero positive integer value in max_artifacts"
+                ) from None
             if param.max_artifacts <= 0:
-                raise ValueError("Please provide a valid non-zero positive integer value in max_artifacts")
+                raise ValueError(
+                    "Please provide a valid non-zero positive integer value in max_artifacts"
+                )
 
     def _handle_parse_file(self, action_result: ActionResult, param: ParseFileParams) -> bool:
         try:
@@ -480,7 +506,9 @@ class ParserConnector(BaseConnector):
                     param.artifact_tags_list,
                 )
 
-            ret_val, file_info = self._get_file_info_from_vault(action_result, param.vault_id, param.file_type)
+            ret_val, file_info = self._get_file_info_from_vault(
+                action_result, param.vault_id, param.file_type
+            )
             if phantom.is_fail(ret_val) or file_info is None:
                 return ret_val
 
@@ -488,13 +516,17 @@ class ParserConnector(BaseConnector):
             if param.is_structured:
                 ret_val, response = parser_methods.parse_structured_file(action_result, file_info)
             else:
-                ret_val, response = parser_methods.parse_file(self, action_result, file_info, param.parse_domains, param.keep_raw)
+                ret_val, response = parser_methods.parse_file(
+                    self, action_result, file_info, param.parse_domains, param.keep_raw
+                )
 
             if phantom.is_fail(ret_val):
                 return ret_val
         else:
             param.text = param.text.replace(",", ", ")
-            ret_val, response = parser_methods.parse_text(self, action_result, param.file_type, param.text, param.parse_domains)
+            ret_val, response = parser_methods.parse_text(
+                self, action_result, param.file_type, param.text, param.parse_domains
+            )
             file_info["name"] = f"Parser_Container_{calendar.timegm(time.gmtime())}"
 
         if not response:
@@ -506,7 +538,9 @@ class ParserConnector(BaseConnector):
         artifacts = response["artifacts"]
 
         # --- remap cef fields ---
-        def _apply_remap(artifacts: list[parser_methods.Artifact], mapping: dict[str, Any]) -> list[parser_methods.Artifact]:
+        def _apply_remap(
+            artifacts: list[parser_methods.Artifact], mapping: dict[str, Any]
+        ) -> list[parser_methods.Artifact]:
             if not isinstance(artifacts, list) or not isinstance(mapping, dict):
                 return artifacts
             if len(artifacts) == 0 or len(mapping) == 0:

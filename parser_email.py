@@ -67,7 +67,9 @@ class ParserState:
 # Global state instance
 _parser_state = ParserState()
 
-_container_common = {"run_automation": False}  # Don't run any playbooks, when this container is added
+_container_common = {
+    "run_automation": False
+}  # Don't run any playbooks, when this container is added
 
 
 class ParsedMail(TypedDict):
@@ -162,7 +164,9 @@ IPV6_REGEX += r"(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|"
 IPV6_REGEX += r"(([0-9A-Fa-f]{1,4}:){1}(((:[0-9A-Fa-f]{1,4}){1,6})"
 IPV6_REGEX += r"|((:[0-9A-Fa-f]{1,4}){0,4}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 IPV6_REGEX += r"(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|"
-IPV6_REGEX += r"(:(((:[0-9A-Fa-f]{1,4}){1,7})|((:[0-9A-Fa-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+IPV6_REGEX += (
+    r"(:(((:[0-9A-Fa-f]{1,4}){1,7})|((:[0-9A-Fa-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+)
 IPV6_REGEX += r"(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(%.+)?\s*"
 
 DEFAULT_SINGLE_PART_EML_FILE_NAME = "part_1.text"
@@ -177,7 +181,9 @@ def _get_string(input_str: str, charset: str | None) -> str:
             input_str = str(make_header(decode_header(input_str)))
         except Exception:
             input_str = _decode_uni_string(input_str, input_str)
-        _parser_state.base_connector.error_print(f"Error occurred while converting to string with specific encoding {input_str}")
+        _parser_state.base_connector.error_print(
+            f"Error occurred while converting to string with specific encoding {input_str}"
+        )
 
     return input_str
 
@@ -188,7 +194,9 @@ def _get_error_message_from_exception(e: Exception) -> tuple[str, str]:
     :return: error message
     """
     error_code = "Error code unavailable"
-    error_msg = "Error message unavailable. Please check the asset configuration and|or action parameters."
+    error_msg = (
+        "Error message unavailable. Please check the asset configuration and|or action parameters."
+    )
 
     try:
         if e.args:
@@ -285,7 +293,10 @@ def _normalize_url_host(url: str) -> str:
         if not host:
             return url
         decoded_host = unquote(host)
-        if any(ord(character) <= 0x20 or character == "\x7f" or character in "#/:<>?@[\\]^|" for character in decoded_host):
+        if any(
+            ord(character) <= 0x20 or character == "\x7f" or character in "#/:<>?@[\\]^|"
+            for character in decoded_host
+        ):
             return url
         normalized_host = _parse_whatwg_ipv4(decoded_host) or decoded_host
         if normalized_host == host:
@@ -347,7 +358,9 @@ def _dump_error_log(error: Exception, message: str = "Exception occurred.") -> N
 
 
 def _extract_urls_domains(file_data: str, urls: set[str], domains: set[str]) -> None:
-    if (not _parser_state.config[PROC_EMAIL_JSON_EXTRACT_DOMAINS]) and (not _parser_state.config[PROC_EMAIL_JSON_EXTRACT_URLS]):
+    if (not _parser_state.config[PROC_EMAIL_JSON_EXTRACT_DOMAINS]) and (
+        not _parser_state.config[PROC_EMAIL_JSON_EXTRACT_URLS]
+    ):
         return
 
     # try to load the email
@@ -564,21 +577,31 @@ def _create_artifacts(parsed_mail: ParsedMail) -> bool:
     artifact_id = 0
 
     # add artifacts
-    added_artifacts = _add_artifacts("sourceAddress", ips, "IP Artifact", artifact_id, _parser_state.artifacts)
+    added_artifacts = _add_artifacts(
+        "sourceAddress", ips, "IP Artifact", artifact_id, _parser_state.artifacts
+    )
     artifact_id += added_artifacts
 
-    added_artifacts = _add_artifacts("fileHash", hashes, "Hash Artifact", artifact_id, _parser_state.artifacts)
+    added_artifacts = _add_artifacts(
+        "fileHash", hashes, "Hash Artifact", artifact_id, _parser_state.artifacts
+    )
     artifact_id += added_artifacts
 
-    added_artifacts = _add_artifacts("requestURL", urls, "URL Artifact", artifact_id, _parser_state.artifacts)
+    added_artifacts = _add_artifacts(
+        "requestURL", urls, "URL Artifact", artifact_id, _parser_state.artifacts
+    )
     artifact_id += added_artifacts
 
     # domains = [x.decode('idna') for x in domains]
 
-    added_artifacts = _add_artifacts("destinationDnsDomain", domains, "Domain Artifact", artifact_id, _parser_state.artifacts)
+    added_artifacts = _add_artifacts(
+        "destinationDnsDomain", domains, "Domain Artifact", artifact_id, _parser_state.artifacts
+    )
     artifact_id += added_artifacts
 
-    added_artifacts = _add_email_header_artifacts(email_headers, artifact_id, _parser_state.artifacts)
+    added_artifacts = _add_email_header_artifacts(
+        email_headers, artifact_id, _parser_state.artifacts
+    )
     artifact_id += added_artifacts
 
     return phantom.APP_SUCCESS
@@ -600,7 +623,9 @@ def _decode_uni_string(input_str: str, def_name: str) -> str:
         decoded_strings = [{"value": x[0], "encoding": x[1]} for x in decoded_strings]
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
-        _error_print(f"Decoding: {encoded_strings}. Error code: {error_code}. Error message: {error_message}")
+        _error_print(
+            f"Decoding: {encoded_strings}. Error code: {error_code}. Error message: {error_message}"
+        )
         return def_name
 
     # convert to dict for safe access, if it's an empty list, the dict will be empty
@@ -640,7 +665,9 @@ def _decode_uni_string(input_str: str, def_name: str) -> str:
             pass
     # replace input string with new string because issue find in PAPP-9531
     if new_str and new_str_create_count == len(encoded_strings):
-        _debug_print("Creating a new string entirely from the encoded_strings and assiging into input_str")
+        _debug_print(
+            "Creating a new string entirely from the encoded_strings and assiging into input_str"
+        )
         input_str = new_str
 
     return input_str
@@ -651,7 +678,9 @@ def _strip_format_controls(value: str) -> str:
 
 
 def _sanitize_filename(file_name: str) -> str:
-    sanitized_name = "".join(ch for ch in _strip_format_controls(file_name) if unicodedata.category(ch) != "Cc")
+    sanitized_name = "".join(
+        ch for ch in _strip_format_controls(file_name) if unicodedata.category(ch) != "Cc"
+    )
     sanitized_name = sanitized_name.replace("/", "_").replace("\\", "_")
     return sanitized_name.encode("utf-8")[:255].decode("utf-8", "ignore")
 
@@ -783,7 +812,9 @@ def _handle_part(
     return phantom.APP_SUCCESS
 
 
-def _handle_attachment(part: "Message", file_name: str, file_path: str, parsed_mail: ParsedMail) -> bool:
+def _handle_attachment(
+    part: "Message", file_name: str, file_path: str, parsed_mail: ParsedMail
+) -> bool:
     files = parsed_mail[PROC_EMAIL_JSON_FILES]
     if not _parser_state.config[PROC_EMAIL_JSON_EXTRACT_ATTACHMENTS]:
         return phantom.APP_SUCCESS
@@ -805,7 +836,9 @@ def _handle_attachment(part: "Message", file_name: str, file_path: str, parsed_m
         except Exception:
             continue
 
-        if attach_content.strip().replace("\r\n", "") == part_base64_encoded.strip().replace("\r\n", ""):
+        if attach_content.strip().replace("\r\n", "") == part_base64_encoded.strip().replace(
+            "\r\n", ""
+        ):
             attach_meta_info.update(dict(curr_attach))
             del attach_meta_info["content"]
             curr_attach["should_ignore"] = True
@@ -828,7 +861,9 @@ def _handle_attachment(part: "Message", file_name: str, file_path: str, parsed_m
             if "File name too long" in error_message:
                 new_file_name = "ph_long_file_name_temp"
                 file_path = "{}{}".format(
-                    remove_child_info(file_path).rstrip(file_name.replace("<", "").replace(">", "").replace(" ", "")),
+                    remove_child_info(file_path).rstrip(
+                        file_name.replace("<", "").replace(">", "").replace(" ", "")
+                    ),
                     new_file_name,
                 )
                 _debug_print(f"Original filename: {file_name}")
@@ -836,11 +871,15 @@ def _handle_attachment(part: "Message", file_name: str, file_path: str, parsed_m
                 with open(file_path, "wb") as long_file:
                     long_file.write(part_payload)
             else:
-                _debug_print(f"Error occurred while adding file to Vault. Error Details: {error_message}")
+                _debug_print(
+                    f"Error occurred while adding file to Vault. Error Details: {error_message}"
+                )
                 return phantom.APP_ERROR
         except Exception as e:
             _error_code, error_message = _get_error_message_from_exception(e)
-            _error_print(f"Error occurred while adding file to Vault. Error Details: {error_message}")
+            _error_print(
+                f"Error occurred while adding file to Vault. Error Details: {error_message}"
+            )
             return phantom.APP_ERROR
     except Exception as e:
         _error_code, error_message = _get_error_message_from_exception(e)
@@ -891,7 +930,9 @@ def _get_email_headers_from_part(part: "Message", charset: str | None = None) ->
 
     # Handle received seperately
     try:
-        received_headers = [_get_string(x[1], charset) for x in email_headers if x[0].lower() == "received"]
+        received_headers = [
+            _get_string(x[1], charset) for x in email_headers if x[0].lower() == "received"
+        ]
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = "Error occurred while handling the received header tuple separately"
@@ -991,7 +1032,12 @@ def _add_body_in_email_headers(
             body_content = f.read()
         _error_print("Reading file data using binary mode")
     # Add body to the last added Email artifact
-    body_content = UnicodeDammit(body_content).unicode_markup.encode("utf-8").decode("utf-8").replace("\u0000", "")
+    body_content = (
+        UnicodeDammit(body_content)
+        .unicode_markup.encode("utf-8")
+        .decode("utf-8")
+        .replace("\u0000", "")
+    )
 
     _debug_print(f"Processing email part with content_type: {content_type}")
 
@@ -1005,7 +1051,9 @@ def _add_body_in_email_headers(
             files = parsed_mail[PROC_EMAIL_JSON_FILES]
             files.append({"file_name": file_name, "file_path": file_path, "file_hash": file_hash})
         except Exception as e:
-            _error_print(f"Error occurred while adding file {file_name} to files. Error Details: {e}")
+            _error_print(
+                f"Error occurred while adding file {file_name} to files. Error Details: {e}"
+            )
         return
 
     if "text/plain" in content_type:
@@ -1015,9 +1063,13 @@ def _add_body_in_email_headers(
             try:
                 email_headers[-1]["cef"]["bodyText"] = str(make_header(decode_header(body_content)))
             except Exception:
-                email_headers[-1]["cef"]["bodyText"] = _decode_uni_string(body_content, body_content)
+                email_headers[-1]["cef"]["bodyText"] = _decode_uni_string(
+                    body_content, body_content
+                )
             error_code, error_message = _get_error_message_from_exception(e)
-            error_text = "Error occurred while parsing text/plain body content for creating artifacts"
+            error_text = (
+                "Error occurred while parsing text/plain body content for creating artifacts"
+            )
             _error_print(f"{error_text}. {error_code}. {error_message}")
 
     elif "text/html" in content_type:
@@ -1027,9 +1079,13 @@ def _add_body_in_email_headers(
             try:
                 email_headers[-1]["cef"]["bodyHtml"] = str(make_header(decode_header(body_content)))
             except Exception:
-                email_headers[-1]["cef"]["bodyHtml"] = _decode_uni_string(body_content, body_content)
+                email_headers[-1]["cef"]["bodyHtml"] = _decode_uni_string(
+                    body_content, body_content
+                )
             error_code, error_message = _get_error_message_from_exception(e)
-            error_text = "Error occurred while parsing text/html body content for creating artifacts"
+            error_text = (
+                "Error occurred while parsing text/html body content for creating artifacts"
+            )
             _error_print(f"{error_text}. {error_code}. {error_message}")
 
     else:
@@ -1039,9 +1095,13 @@ def _add_body_in_email_headers(
             email_headers[-1]["cef"]["bodyOther"][content_type] = _get_string(body_content, charset)
         except Exception as e:
             try:
-                email_headers[-1]["cef"]["bodyOther"][content_type] = str(make_header(decode_header(body_content)))
+                email_headers[-1]["cef"]["bodyOther"][content_type] = str(
+                    make_header(decode_header(body_content))
+                )
             except Exception:
-                email_headers[-1]["cef"]["bodyOther"][content_type] = _decode_uni_string(body_content, body_content)
+                email_headers[-1]["cef"]["bodyOther"][content_type] = _decode_uni_string(
+                    body_content, body_content
+                )
             error_code, error_message = _get_error_message_from_exception(e)
             error_text = "Error occurred while parsing bodyOther content for creating artifacts"
             _error_print(f"{error_text}. {error_code}. {error_message}")
@@ -1122,7 +1182,9 @@ def _handle_mail_object(
                 "content-type": "text/plain",
             }
         )
-        _add_body_in_email_headers(parsed_mail, file_path, mail.get_content_charset(), "text/plain", file_name)
+        _add_body_in_email_headers(
+            parsed_mail, file_path, mail.get_content_charset(), "text/plain", file_name
+        )
 
     # get the container name
     container_name = _get_container_name(parsed_mail, email_id)
@@ -1199,7 +1261,9 @@ def _set_email_id_contains(email_id: str) -> None:
 
     _parser_state.base_connector.debug_print(email_id)
 
-    if _parser_state.base_connector.get_app_id() == EXCHANGE_ONPREM_APP_ID and email_id.endswith("="):
+    if _parser_state.base_connector.get_app_id() == EXCHANGE_ONPREM_APP_ID and email_id.endswith(
+        "="
+    ):
         _parser_state.email_id_contains = ["exchange email id"]
     elif _parser_state.base_connector.get_app_id() == OFFICE365_APP_ID and email_id.endswith("="):
         _parser_state.email_id_contains = ["office 365 email id"]
@@ -1217,7 +1281,9 @@ def _del_tmp_dirs() -> None:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def _int_process_email(rfc822_email: str, email_id: str, start_time_epoch: int) -> tuple[bool, str, list[dict[str, Any]]]:
+def _int_process_email(
+    rfc822_email: str, email_id: str, start_time_epoch: int
+) -> tuple[bool, str, list[dict[str, Any]]]:
     global _parser_state
 
     try:
@@ -1287,7 +1353,9 @@ def process_email(
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        _parser_state.base_connector.error_print("Handled Exception while setting contains for email ID", error_text)
+        _parser_state.base_connector.error_print(
+            "Handled Exception while setting contains for email ID", error_text
+        )
         pass
 
     ret_val, message, results = _int_process_email(rfc822_email, email_id, epoch)
@@ -1351,17 +1419,25 @@ def _parse_results(
             container.update(_container_common)
             container["label"] = label
             try:
-                (ret_val, message, container_id) = cast(tuple[bool, str, int], _parser_state.base_connector.save_container(container))
+                (ret_val, message, container_id) = cast(
+                    tuple[bool, str, int], _parser_state.base_connector.save_container(container)
+                )
             except Exception as e:
                 error_code, error_message = _get_error_message_from_exception(e)
                 error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-                _parser_state.base_connector.error_print("Handled Exception while saving container", error_text)
+                _parser_state.base_connector.error_print(
+                    "Handled Exception while saving container", error_text
+                )
                 continue
 
-            _parser_state.base_connector.debug_print(f"save_container returns, value: {ret_val}, reason: {message}, id: {container_id}")
+            _parser_state.base_connector.debug_print(
+                f"save_container returns, value: {ret_val}, reason: {message}, id: {container_id}"
+            )
 
             if phantom.is_fail(ret_val):
-                message = "Failed to add Container for id: {}, error msg: {}".format(container["source_data_identifier"], message)
+                message = "Failed to add Container for id: {}, error msg: {}".format(
+                    container["source_data_identifier"], message
+                )
                 _parser_state.base_connector.debug_print(message)
                 continue
 
@@ -1423,7 +1499,9 @@ def _parse_results(
         artifacts_total.extend(vault_artifacts)
         artifacts_total.extend(artifacts)
         if artifacts_total:
-            ret_val, status_string, successful_artifacts = _parser_state.base_connector.save_artifacts(artifacts_total)
+            ret_val, status_string, successful_artifacts = (
+                _parser_state.base_connector.save_artifacts(artifacts_total)
+            )
             _parser_state.base_connector.debug_print(
                 f"save_artifact returns, value: {ret_val}, reason: {status_string}, ids: {successful_artifacts}"
             )
@@ -1434,12 +1512,18 @@ def _parse_results(
         _debug_print(f"failed artifacts: {len(artifacts_total) - len(successful_artifacts)}")
 
     # delete any temp directories that were created by the email parsing function
-    [shutil.rmtree(x["temp_directory"], ignore_errors=True) for x in results if x.get("temp_directory")]
+    [
+        shutil.rmtree(x["temp_directory"], ignore_errors=True)
+        for x in results
+        if x.get("temp_directory")
+    ]
 
     return container_id, total_artifacts, successful_artifacts
 
 
-def _add_vault_hashes_to_dictionary(cef_artifact: dict[str, Any], vault_id: str) -> tuple[bool, str]:
+def _add_vault_hashes_to_dictionary(
+    cef_artifact: dict[str, Any], vault_id: str
+) -> tuple[bool, str]:
     _, _, vault_info = ph_rules.vault_info(vault_id=vault_id)
     vault_info = list(vault_info)
 
@@ -1515,11 +1599,15 @@ def _handle_file(
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        _parser_state.base_connector.error_print(phantom.APP_ERR_FILE_ADD_TO_VAULT.format(error_text))
+        _parser_state.base_connector.error_print(
+            phantom.APP_ERR_FILE_ADD_TO_VAULT.format(error_text)
+        )
         return phantom.APP_ERROR, phantom.APP_ERROR
 
     if not success:
-        _parser_state.base_connector.debug_print(f"Failed to add file to Vault: {json.dumps(message)}")
+        _parser_state.base_connector.debug_print(
+            f"Failed to add file to Vault: {json.dumps(message)}"
+        )
         return phantom.APP_ERROR, phantom.APP_ERROR
 
     # add the vault id artifact to the container
@@ -1599,7 +1687,9 @@ def _create_dict_hash(input_dict: dict[str, Any]) -> str | None:
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        _parser_state.base_connector.error_print("Handled exception in _create_dict_hash", error_text)
+        _parser_state.base_connector.error_print(
+            "Handled exception in _create_dict_hash", error_text
+        )
         return None
 
     fips_enabled = _get_fips_enabled()

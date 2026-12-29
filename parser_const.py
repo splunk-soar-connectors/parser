@@ -172,4 +172,6 @@ PARSER_ERR_FILE_NOT_IN_VAULT = "Could not find specified vault ID in vault"
 DEFAULT_REQUEST_TIMEOUT = 30  # in seconds
 
 # Constants relating to '_get_error_message_from_exception'
-ERROR_MSG_UNAVAILABLE = "Error message unavailable. Please check the asset configuration and|or action parameters"
+ERROR_MSG_UNAVAILABLE = (
+    "Error message unavailable. Please check the asset configuration and|or action parameters"
+)

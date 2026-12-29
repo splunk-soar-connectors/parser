@@ -47,7 +47,9 @@ if TYPE_CHECKING:
     from phantom.action_result import ActionResult
     from phantom.base_connector import BaseConnector
 
-_container_common = {"run_automation": False}  # Don't run any playbooks, when this artifact is added
+_container_common = {
+    "run_automation": False
+}  # Don't run any playbooks, when this artifact is added
 
 
 # WHATWG URL code points include non-ASCII scalar values. Keep the existing
@@ -250,10 +252,16 @@ class TextIOCParser:
             # Add the subtypes somain parsing functions only if parse_domains is True
             is_email = True
             for pattern_dict in self.patterns:
-                if pattern_dict.get("cef") == "requestURL" and pattern_dict.get("pattern") == URI_REGEX:
+                if (
+                    pattern_dict.get("cef") == "requestURL"
+                    and pattern_dict.get("pattern") == URI_REGEX
+                ):
                     pattern_dict.update(self.URL_DOMAIN_SUBTYPES_DICT)
                     is_email = False
-                elif pattern_dict.get("cef") == "email" and pattern_dict.get("pattern") in [EMAIL_REGEX, EMAIL_REGEX2]:
+                elif pattern_dict.get("cef") == "email" and pattern_dict.get("pattern") in [
+                    EMAIL_REGEX,
+                    EMAIL_REGEX2,
+                ]:
                     pattern_dict.update(self.EMAILS_DOMAIN_SUBTYPES_DICT)
             if is_email:
                 self.patterns.append(self.DOMAIN_PATTERN)
@@ -269,7 +277,9 @@ class TextIOCParser:
         self.added_artifacts += 1
         self.found_values.add(value)
 
-    def _parse_ioc_subtype(self, artifacts: list[Artifact], value: Any, subtype: dict[str, Any]) -> None:
+    def _parse_ioc_subtype(
+        self, artifacts: list[Artifact], value: Any, subtype: dict[str, Any]
+    ) -> None:
         callback = subtype.get("callback")
         if callback:
             sub_val = callback(value)
@@ -435,7 +445,9 @@ class PDFXrefObjectsToXML:
                     cls._append_xml(parts, obj)
                     parts.append("\n</object>\n\n")
                 except PDFObjectNotFound as e:
-                    raise PDFObjectNotFound(f"While converting PDF to xml objects PDF object not found. Reason: {e}")
+                    raise PDFObjectNotFound(
+                        f"While converting PDF to xml objects PDF object not found. Reason: {e}"
+                    )
         # dump_trailers historically discarded its serialized trailer value,
         # and convert_objects_to_xml_text discarded its return value. Preserve
         # the existing output while avoiding that wasted traversal.
@@ -480,7 +492,9 @@ def _pdf_to_text(action_result: "ActionResult", pdf_file: str) -> tuple[bool, st
             None,
         )
     except PDFEncryptionError:
-        return action_result.set_status(phantom.APP_ERROR, "Failed to parse pdf: The provided pdf is encrypted"), None
+        return action_result.set_status(
+            phantom.APP_ERROR, "Failed to parse pdf: The provided pdf is encrypted"
+        ), None
     except struct.error:
         return (
             action_result.set_status(
@@ -492,7 +506,9 @@ def _pdf_to_text(action_result: "ActionResult", pdf_file: str) -> tuple[bool, st
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(phantom.APP_ERROR, f"Failed to parse pdf: {error_text}"), None
+        return action_result.set_status(
+            phantom.APP_ERROR, f"Failed to parse pdf: {error_text}"
+        ), None
 
 
 def _docx_to_text(action_result: "ActionResult", docx_file: str) -> tuple[bool, str | None]:
@@ -509,7 +525,9 @@ def _docx_to_text(action_result: "ActionResult", docx_file: str) -> tuple[bool, 
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(phantom.APP_ERROR, f"Failed to parse docx: {error_text}"), None
+        return action_result.set_status(
+            phantom.APP_ERROR, f"Failed to parse docx: {error_text}"
+        ), None
 
     full_text = []
 
@@ -544,7 +562,11 @@ def _read_csv_text(csv_file: str) -> str:
 
 def _strip_csv_format_controls(value: Any) -> Any:
     if isinstance(value, str):
-        return "".join(character for character in value if character != "\x00" and unicodedata.category(character) != "Cf")
+        return "".join(
+            character
+            for character in value
+            if character != "\x00" and unicodedata.category(character) != "Cf"
+        )
     if isinstance(value, list):
         return [_strip_csv_format_controls(item) for item in value]
     return value
@@ -567,7 +589,9 @@ def _csv_to_text(action_result: "ActionResult", csv_file: str) -> tuple[bool, st
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(phantom.APP_ERROR, f"Failed to parse csv: {error_text}"), None
+        return action_result.set_status(
+            phantom.APP_ERROR, f"Failed to parse csv: {error_text}"
+        ), None
 
 
 def _html_to_text(
@@ -594,15 +618,21 @@ def _html_to_text(
         url_values.extend(tag.get("formaction") for tag in soup.find_all(formaction=True))
         url_values.extend(tag.get("data") for tag in soup.find_all("object", data=True))
         url_values.extend(
-            tag.get("content") for tag in soup.find_all("meta", content=True) if str(tag.get("http-equiv", "")).strip().casefold() == "refresh"
+            tag.get("content")
+            for tag in soup.find_all("meta", content=True)
+            if str(tag.get("http-equiv", "")).strip().casefold() == "refresh"
         )
-        normalized_urls = [re.sub(r"[\t\r\n]", "", str(value)).strip() for value in url_values if value]
+        normalized_urls = [
+            re.sub(r"[\t\r\n]", "", str(value)).strip() for value in url_values if value
+        ]
         text = " ".join(read_text + normalized_urls)
         return phantom.APP_SUCCESS, text
     except Exception as e:
         error_code, error_message = _get_error_message_from_exception(e)
         error_text = f"Error Code: {error_code}. Error Message: {error_message}"
-        return action_result.set_status(phantom.APP_ERROR, f"Failed to parse html: {error_text}"), None
+        return action_result.set_status(
+            phantom.APP_ERROR, f"Failed to parse html: {error_text}"
+        ), None
 
 
 def _join_thread(base_connector: "BaseConnector", thread: threading.Thread) -> None:
@@ -680,19 +710,26 @@ def parse_file(
     return phantom.APP_SUCCESS, {"artifacts": artifacts}
 
 
-def parse_structured_file(action_result: "ActionResult", file_info: FileInfo) -> tuple[bool, dict[str, list[Artifact]] | None]:
+def parse_structured_file(
+    action_result: "ActionResult", file_info: FileInfo
+) -> tuple[bool, dict[str, list[Artifact]] | None]:
     if file_info["type"] == "csv":
         csv_file = file_info["path"]
         artifacts = []
         try:
             with StringIO(_read_csv_text(csv_file), newline="") as fp:
-                reader = csv.DictReader(fp, restkey="other")  # need to handle lines terminated in commas
+                reader = csv.DictReader(
+                    fp, restkey="other"
+                )  # need to handle lines terminated in commas
                 for row in reader:
                     row["source_file"] = file_info["name"]
                     artifacts.append(
                         {
                             "name": "CSV entry",
-                            "cef": {_strip_csv_format_controls(k): _strip_csv_format_controls(v) for k, v in row.items()},
+                            "cef": {
+                                _strip_csv_format_controls(k): _strip_csv_format_controls(v)
+                                for k, v in row.items()
+                            },
                         }
                     )  # make CSV entry artifact
         except Exception as e:
@@ -706,7 +743,9 @@ def parse_structured_file(action_result: "ActionResult", file_info: FileInfo) ->
                 None,
             )
     else:
-        return action_result.set_status(phantom.APP_ERROR, "Structured extraction only supported for CSV files"), None
+        return action_result.set_status(
+            phantom.APP_ERROR, "Structured extraction only supported for CSV files"
+        ), None
     return phantom.APP_SUCCESS, {"artifacts": artifacts}
 
 
