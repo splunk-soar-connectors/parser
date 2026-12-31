@@ -113,10 +113,7 @@ def _is_ip(input_ip: str) -> bool:
     if ph_utils.is_ip(input_ip):
         return True
 
-    if is_ipv6(input_ip):
-        return True
-
-    return False
+    return bool(is_ipv6(input_ip))
 
 
 def _is_url(input_url: str) -> bool:
