@@ -1,4 +1,4 @@
-# File: parser_methods.py
+# This source file is parser_methods.py.
 #
 # Copyright (c) 2017-2026 Splunk Inc.
 #

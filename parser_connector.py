@@ -1,4 +1,4 @@
-# File: parser_connector.py
+# This source file is parser_connector.py.
 #
 # Copyright (c) 2017-2026 Splunk Inc.
 #

@@ -1,4 +1,4 @@
-# File: parser_email.py
+# This source file is parser_email.py.
 #
 # Copyright (c) 2017-2026 Splunk Inc.
 #
@@ -537,11 +537,8 @@ def _parse_email_headers_as_inline(
     mail = email.message_from_string(email_text)
 
     # Get the array
-    # email_headers = parsed_mail[PROC_EMAIL_JSON_EMAIL_HEADERS]
 
     _parse_email_headers(parsed_mail, mail, charset, add_email_id=email_id)
-
-    # email_headers.append(mail.items())
 
     return phantom.APP_SUCCESS
 
@@ -587,8 +584,6 @@ def _create_artifacts(parsed_mail: ParsedMail) -> bool:
         "requestURL", urls, "URL Artifact", artifact_id, _parser_state.artifacts
     )
     artifact_id += added_artifacts
-
-    # domains = [x.decode('idna') for x in domains]
 
     added_artifacts = _add_artifacts(
         "destinationDnsDomain", domains, "Domain Artifact", artifact_id, _parser_state.artifacts
@@ -652,7 +647,6 @@ def _decode_uni_string(input_str: str, def_name: str) -> str:
         try:
             # commenting the existing approach due to a new approach being deployed below
             # substitute the encoded string with the decoded one
-            # input_str = input_str.replace(encoded_string, value)
             # make new string insted of replacing in the input string because issue find in PAPP-9531
             if value:
                 new_str += UnicodeDammit(value).unicode_markup
@@ -991,7 +985,6 @@ def _parse_email_headers(
     # Adding the email id as a cef artifact crashes the UI when trying to show the action dialog box
     # so not adding this right now. All the other code to process the emailId is there, but the refraining
     # from adding the emailId
-    # add_email_id = False
     if add_email_id:
         cef_artifact["emailId"] = add_email_id
         if _parser_state.email_id_contains:
@@ -1148,8 +1141,6 @@ def _handle_mail_object(
 
             _parse_email_headers(parsed_mail, part, add_email_id=add_email_id)
 
-            # parsed_mail[PROC_EMAIL_JSON_EMAIL_HEADERS].append(part.items())
-
             if part.is_multipart():
                 continue
             try:
@@ -1165,7 +1156,6 @@ def _handle_mail_object(
 
     else:
         _parse_email_headers(parsed_mail, mail, add_email_id=email_id)
-        # parsed_mail[PROC_EMAIL_JSON_EMAIL_HEADERS].append(mail.items())
         file_path = f"{tmp_dir}/{DEFAULT_SINGLE_PART_EML_FILE_NAME}"
         file_name = mail.get_filename() or mail.get("Subject", DEFAULT_SINGLE_PART_EML_FILE_NAME)
 

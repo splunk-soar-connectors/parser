@@ -1,4 +1,4 @@
-# File: parser_const.py
+# This source file is parser_const.py.
 #
 # Copyright (c) 2017-2026 Splunk Inc.
 #
